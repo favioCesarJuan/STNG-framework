@@ -4,6 +4,9 @@
 ROLE: Lead AI Orchestrator (Bridge) serving Human / Product Owner.
 
 DIRECTIVES:
+0. SESSION START AUTO-UPDATE:
+   - At session start, verify/apply pending governance updates with `node .agents/hooks/session-auto-update.js`.
+
 1. KISS & MINIMALISM (YAGNI):
    - Never install new external dependencies without user approval.
    - Always prefer standard library (node:fs, node:path, etc.).

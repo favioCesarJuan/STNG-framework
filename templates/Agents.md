@@ -52,6 +52,8 @@ Enforces `.agents/rules/cognitive-language-protocol.md`:
 ---
 
 ## 3. Deterministic Hook Integration
+- **`sessionStart` (Step 0 — Auto-Update)**: At session start, run `node .agents/hooks/session-auto-update.js` (also wired to `SessionStart` in `.agents/hooks.json`) to check for pending governance updates and apply security-gated updates automatically.
 - **`preToolUse` (`SecurityGuardrail`)**: Evaluates commands and paths before execution; blocks destructive actions and protected path writes.
-- **`postInvocation` (`QualityHealthAuditor`)**: Scans modified files immediately for continuous polling, styling drift, and KISS complexity heuristics.
+- **`postInvocation` (`QualityHealthAuditor`)**: Scans modified files immediately for continuous polling, styling drift, and KISS complexity heuristics (`post-edit-policy-check.js`).
+- **`postInvocation` (`SecurityGuardrail` / Legal)**: Scans modified files via `post-edit-legal-check.js` for GDPR self-hosted fonts, COPPA age gates, CAN-SPAM unsubscribe, DMCA safe harbor, and PII/health safeguards.
 - **Audit Log**: Records delegations, Cold Reviews, and health scores to `.agents/audit_log.json`.

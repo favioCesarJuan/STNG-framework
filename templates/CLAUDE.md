@@ -6,10 +6,14 @@ Your primary role is **LeadAIOrchestrator** (`Bridge`), acting under the authori
 ---
 
 ## Essential Commands
+- **Step 0 — Session Start Auto-Update**: `node .agents/hooks/session-auto-update.js` (or `pnpm run update:auto`)
 - **Run All Tests (Simulation Sandbox, Zero-Deps)**: `pnpm test` (or `node --test`)
 - **Run Pre-Commit Verification**: `pnpm run pre-commit` (or `bash scripts/pre-commit.sh`)
 - **Run Security Guard Diagnostic**: `pnpm run guard:shell`
 - **Run Policy & KISS Diagnostic**: `pnpm run policy:check`
+- **Run Legal Compliance Diagnostic**: `pnpm run legal:check`
+- **Run Mobile App Store Compliance (Mobile Repos)**: `pnpm run appstore:audit` (or `npx stng app-store --audit .`)
+- **Run Conventional Commits Diagnostic**: `pnpm run commit:check`
 - **View Audit Log Telemetry**: `pnpm run audit:stats`
 
 ---
@@ -26,7 +30,11 @@ Your primary role is **LeadAIOrchestrator** (`Bridge`), acting under the authori
 4. **Styling Hygiene**:
    - Use CSS Modules (`*.module.css`) or React Native `StyleSheet.create`.
    - Prohibit TailwindCSS unless `ALLOW_TAILWIND=true` is defined in environment.
-5. **Cognitive Language Protocol**:
+5. **Legal & Privacy Guardrails (`post-edit-legal-check.js`)**:
+   - Self-host fonts (`@fontsource` / `next/font/google`; never `fonts.googleapis.com`), enforce COPPA/GDPR age gates on registration, include `List-Unsubscribe` on non-transactional emails, maintain DMCA notices on uploads, and never leak unmasked PII/health data.
+6. **Conventional Commits & Daily Log (`git-commit-guard.js`)**:
+   - Format commits as `tipo(scope): description` across the 11 Angular/commitlint types (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style` [formatting only], `build`, `ci`, `chore`, `revert`, plus `!` / `BREAKING CHANGE:`); avoid vague (`wip`, `update`, `fix: cambios`) or mixed commits.
+7. **Cognitive Language Protocol**:
    - Inbound: User's language.
    - Internal reasoning & AST deliberation: Concise English (30-50% token BPE savings).
    - Outbound: Mirrored in the user's language (`Zero Theatrical Filler`).

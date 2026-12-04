@@ -29,7 +29,9 @@ Thumbs.db
 .agent-theme.local.json
 .agents/audit_log.json
 .agents/audit_log.md
+.agents/daily-log/
 .agents/.circuit_state.json
+.agents/.update_check_state.json
 logs/
 *.log
 

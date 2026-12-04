@@ -23,6 +23,15 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { evaluateSecurity } from '../.agents/hooks/pre-tool-shell-guard.js';
 import { verifySkillIntegrity } from '../.agents/hooks/skill-security-scanner.js';
 import { auditNodeRuntime } from './node-runtime-cve-check.js';
+import {
+  mergeHooksJson,
+  hasMobileAppSurface,
+  MOBILE_ONLY_HOOKS,
+  MOBILE_ONLY_RULES,
+  MOBILE_ONLY_SKILLS,
+  UI_ONLY_HOOKS
+} from '../.agents/hooks/session-auto-update.js';
+import { hasUiSurface } from '../.agents/hooks/pre-commit-style-guard.js';
 
 const UPSTREAM_REPO = 'https://github.com/favioCesarJuan/STNG-framework.git';
 
@@ -245,13 +254,18 @@ export async function runFrameworkUpdate(targetDir = process.cwd(), options = {}
     }
 
     console.log(`Applying updates to .agents/...`);
+    const isMobile = hasMobileAppSurface(root);
+    const hasUi = hasUiSurface(root);
     const components = ['hooks', 'rules', 'roles'];
     for (const comp of components) {
       const srcComp = path.join(quarantineDir, '.agents', comp);
       const destComp = path.join(localAgents, comp);
       if (fs.existsSync(srcComp)) {
         if (!fs.existsSync(destComp)) fs.mkdirSync(destComp, { recursive: true });
-        fs.cpSync(srcComp, destComp, { recursive: true });
+        fs.cpSync(srcComp, destComp, {
+          recursive: true,
+          filter: (s) => !(comp === 'hooks' && !isMobile && MOBILE_ONLY_HOOKS.has(path.basename(s))) && !(comp === 'hooks' && !hasUi && UI_ONLY_HOOKS.has(path.basename(s))) && !(comp === 'rules' && !isMobile && MOBILE_ONLY_RULES.has(path.basename(s)))
+        });
       }
     }
 
@@ -261,6 +275,7 @@ export async function runFrameworkUpdate(targetDir = process.cwd(), options = {}
       if (!fs.existsSync(destSkills)) fs.mkdirSync(destSkills, { recursive: true });
       const skillDirs = fs.readdirSync(srcSkills);
       for (const sd of skillDirs) {
+        if (!isMobile && MOBILE_ONLY_SKILLS.has(sd)) continue;
         fs.cpSync(path.join(srcSkills, sd), path.join(destSkills, sd), { recursive: true });
       }
     }
@@ -272,9 +287,12 @@ export async function runFrameworkUpdate(targetDir = process.cwd(), options = {}
       fs.cpSync(srcScripts, destScripts, { recursive: true });
     }
 
+    mergeHooksJson(path.join(quarantineDir, '.agents/hooks.json'), path.join(localAgents, 'hooks.json'), { targetDir: root, isMobile, hasUi });
+
     const lockData = {
       framework: 'STNG-Framework',
       version: upstreamVersion,
+      source: fs.existsSync(source) ? path.resolve(source) : source,
       updatedAt: new Date().toISOString(),
       installedAt: fs.existsSync(path.join(localAgents, 'framework-lock.json'))
         ? JSON.parse(fs.readFileSync(path.join(localAgents, 'framework-lock.json'), 'utf-8')).installedAt
@@ -287,6 +305,22 @@ export async function runFrameworkUpdate(targetDir = process.cwd(), options = {}
     try {
       execFileSync(process.execPath, [path.join(localAgents, 'hooks/pre-tool-shell-guard.js'), '--test'], { stdio: 'ignore' });
       execFileSync(process.execPath, [path.join(localAgents, 'hooks/post-edit-policy-check.js'), '--test'], { stdio: 'ignore' });
+      const legalHook = path.join(localAgents, 'hooks/post-edit-legal-check.js');
+      if (fs.existsSync(legalHook)) {
+        execFileSync(process.execPath, [legalHook, '--test'], { stdio: 'ignore' });
+      }
+      const autoHook = path.join(localAgents, 'hooks/session-auto-update.js');
+      if (fs.existsSync(autoHook)) {
+        execFileSync(process.execPath, [autoHook, '--test'], { stdio: 'ignore' });
+      }
+      const storeHook = path.join(localAgents, 'hooks/app-store-compliance-guard.js');
+      if (fs.existsSync(storeHook)) {
+        execFileSync(process.execPath, [storeHook, '--test'], { stdio: 'ignore' });
+      }
+      const styleHook = path.join(localAgents, 'hooks/pre-commit-style-guard.js');
+      if (hasUi && fs.existsSync(styleHook)) {
+        execFileSync(process.execPath, [styleHook, '--test'], { stdio: 'ignore' });
+      }
       console.log(`\n\x1b[32m\x1b[1m[OK]: STNG-Framework updated to v${upstreamVersion}.\x1b[0m\n`);
       return { success: true, version: upstreamVersion, backupDir };
     } catch (testErr) {

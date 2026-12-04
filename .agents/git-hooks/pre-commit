@@ -16,4 +16,8 @@ if [ -f "$ROOT_DIR/scripts/pre-commit.sh" ]; then
 else
   node "$ROOT_DIR/.agents/hooks/pre-tool-shell-guard.js" --test
   node "$ROOT_DIR/.agents/hooks/post-edit-policy-check.js" --test
+  node "$ROOT_DIR/.agents/hooks/post-edit-legal-check.js" --test
+  if [ -f "$ROOT_DIR/.agents/hooks/pre-commit-style-guard.js" ]; then
+    node "$ROOT_DIR/.agents/hooks/pre-commit-style-guard.js" --staged
+  fi
 fi

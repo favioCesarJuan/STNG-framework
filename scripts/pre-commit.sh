@@ -19,6 +19,12 @@ fi
 if [ "${#STAGED_FILES[@]}" -gt 0 ]; then
   echo "[POLICY CHECK]: Scanning ${#STAGED_FILES[@]} staged file(s)..."
   node "$FRAMEWORK_ROOT/.agents/hooks/post-edit-policy-check.js" "${STAGED_FILES[@]}"
+  echo "[LEGAL COMPLIANCE]: Scanning ${#STAGED_FILES[@]} staged file(s)..."
+  node "$FRAMEWORK_ROOT/.agents/hooks/post-edit-legal-check.js" "${STAGED_FILES[@]}"
+  if [ -f "$FRAMEWORK_ROOT/.agents/hooks/pre-commit-style-guard.js" ]; then
+    echo "[STYLE GUARD]: Checking staged UI/style files..."
+    node "$FRAMEWORK_ROOT/.agents/hooks/pre-commit-style-guard.js" "${STAGED_FILES[@]}"
+  fi
   for f in "${STAGED_FILES[@]}"; do
     case "$f" in
       */.agents/skills/*)
@@ -31,6 +37,12 @@ if [ "${#STAGED_FILES[@]}" -gt 0 ]; then
 else
   echo "[POLICY CHECK]: Running post-edit policy check self-test..."
   node "$FRAMEWORK_ROOT/.agents/hooks/post-edit-policy-check.js" --test
+  echo "[LEGAL COMPLIANCE]: Running legal compliance hook self-test..."
+  node "$FRAMEWORK_ROOT/.agents/hooks/post-edit-legal-check.js" --test
+  if [ -f "$FRAMEWORK_ROOT/.agents/hooks/pre-commit-style-guard.js" ]; then
+    echo "[STYLE GUARD]: Running pre-commit style guard self-test..."
+    node "$FRAMEWORK_ROOT/.agents/hooks/pre-commit-style-guard.js" --test
+  fi
 fi
 
 echo "[NODE CVE CHECK]: Verifying Node.js host runtime baseline..."
@@ -43,6 +55,17 @@ fi
 
 echo "[AUDIT LOG]: Verifying audit log writer..."
 node "$FRAMEWORK_ROOT/.agents/hooks/audit-log-writer.js" --test >/dev/null
+
+echo "[COMMIT GUARD]: Verifying Conventional Commits guard..."
+node "$FRAMEWORK_ROOT/.agents/hooks/git-commit-guard.js" --test >/dev/null
+
+echo "[AUTO-UPDATE]: Verifying session-auto-update hook..."
+node "$FRAMEWORK_ROOT/.agents/hooks/session-auto-update.js" --test >/dev/null
+
+if [ -f "$FRAMEWORK_ROOT/.agents/hooks/app-store-compliance-guard.js" ]; then
+  echo "[APP-STORE GUARD]: Verifying App Store & Google Play guard..."
+  node "$FRAMEWORK_ROOT/.agents/hooks/app-store-compliance-guard.js" --test >/dev/null
+fi
 
 if [ -x "$FRAMEWORK_ROOT/node_modules/.bin/tsc" ] && [ -f "$FRAMEWORK_ROOT/tsconfig.json" ]; then
   echo "[TYPECHECK]: Running TypeScript static check (tsc --noEmit)..."

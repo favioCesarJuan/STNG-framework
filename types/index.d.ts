@@ -99,6 +99,39 @@ export interface PolicyViolation {
   file: string;
 }
 
+export interface LegalRule {
+  id: string;
+  name: string;
+  category: string;
+  message: string;
+  severity: string;
+}
+
+export interface LegalCheckOptions {
+  allowExternalFonts?: boolean;
+  rigidity?: string;
+}
+
+export interface LegalViolation {
+  ruleId: string;
+  ruleName: string;
+  category: string;
+  message: string;
+  severity: string;
+  file: string;
+}
+
+export interface LegalAuditReport {
+  targetDir: string;
+  appSurfaceDetected: boolean;
+  filesScanned: number;
+  ok: boolean;
+  issues: LegalViolation[];
+  passed: string[];
+  warnings: string[];
+  failures: string[];
+}
+
 export type KissViolation = PolicyViolation;
 export type PolicyCheckResult = PolicyViolation[];
 export type KissReport = KissViolation[];
@@ -292,15 +325,148 @@ export interface FrameworkUpdateResult {
   error?: string;
 }
 
+export interface AutoUpdateOptions {
+  checkOnly?: boolean;
+  force?: boolean;
+  source?: string | null;
+  cooldownMs?: number;
+  quiet?: boolean;
+  framework?: string;
+}
+
+export interface AutoUpdateSource {
+  framework: string;
+  source: string;
+  isLocal: boolean;
+}
+
+export interface AutoUpdateResult {
+  status: string;
+  framework: string;
+  currentVersion: string;
+  upstreamVersion: string | null;
+  source: string | null;
+  updated: boolean;
+  backupDir?: string;
+  reason?: string;
+  error?: string;
+  missingHooks?: string[];
+}
+
 export interface InitOptions {
   allowTailwind?: boolean;
   force?: boolean;
   theme?: string;
+  mobile?: boolean;
+}
+
+export interface MobileAppTarget {
+  relPath: string;
+  absPath: string;
+  framework: string;
+  platforms: Array<'ios' | 'android'>;
+  hasNativeIos: boolean;
+  hasNativeAndroid: boolean;
+  hasExpoConfig: boolean;
+}
+
+export interface AppStoreRule {
+  id: string;
+  name: string;
+  platform: string;
+  guideline: string;
+  severity: string;
+  message: string;
+  fix: string;
+}
+
+export interface AppStoreFinding {
+  ruleId: string;
+  platform: string;
+  guideline: string;
+  severity: string;
+  target: string;
+  file: string;
+  message: string;
+  fix: string;
+}
+
+export interface UpstreamPlaybookInfo {
+  installed: boolean;
+  rootDir: string | null;
+  guardPath: string | null;
+  version: string | null;
+  license: string;
+}
+
+export interface AppStoreDeepResult {
+  target: string;
+  status: number;
+  critical: number;
+  high: number;
+  medium: number;
+  verdictLine: string;
+}
+
+export interface AppStoreAuditReport {
+  targetDir: string;
+  mobileSurfaceDetected: boolean;
+  targets: MobileAppTarget[];
+  desktopMacosTargets: string[];
+  ok: boolean;
+  criticalCount: number;
+  highCount: number;
+  warningCount: number;
+  issues: AppStoreFinding[];
+  passed: string[];
+  warnings: string[];
+  failures: string[];
+  upstreamPlaybook: UpstreamPlaybookInfo;
+  deepResults: AppStoreDeepResult[];
+}
+
+export type SemverBump = 'MAJOR' | 'MINOR' | 'PATCH' | 'NONE';
+
+export interface ConventionalTypeEntry {
+  type: string;
+  semverBump: SemverBump | string;
+  description: string;
+}
+
+export interface CommitValidationResult {
+  valid: boolean;
+  bypassed: boolean;
+  type: string | null;
+  scope: string | null;
+  breaking: boolean;
+  semverBump: SemverBump | string;
+  header: string;
+  description: string;
+  warnings: string[];
+  errors: string[];
+}
+
+export interface DailyCommitInput {
+  shortHash?: string;
+  timestamp?: string;
+  subject?: string;
+  header?: string;
+  body?: string;
+}
+
+export interface DailyCommitLogResult {
+  recorded: boolean;
+  logPath?: string;
+  entry?: string;
+  semverBump?: SemverBump | string;
+  reason?: string;
+  error?: string;
 }
 
 export const ROLES_CATALOG: RoleDefinition[];
 export const POLICY_RULES: PolicyRule[];
 export const HEALTH_RULES: PolicyRule[];
+export const LEGAL_RULES: LegalRule[];
 export const KISS_DEFAULTS: Required<KissConfig>;
 export const KISS_RULES: KissRule[];
 export const SPEC_AUDIT_EVENTS: {
@@ -312,6 +478,13 @@ export const SPEC_AUDIT_EVENTS: {
 export const SUSPICIOUS_PATTERNS: SkillSuspiciousPattern[];
 export const TOPOLOGY_RULES: TopologyRule[];
 export const SECURE_BASELINE: NodeBaseline;
+export const DEFAULT_COOLDOWN_MS: number;
+export const MOBILE_ONLY_HOOKS: Set<string>;
+export const MOBILE_ONLY_RULES: Set<string>;
+export const MOBILE_ONLY_SKILLS: Set<string>;
+export const APP_STORE_RULES: AppStoreRule[];
+export const CONVENTIONAL_TYPES: ConventionalTypeEntry[];
+export const VAGUE_DESCRIPTIONS: Set<string>;
 export const PROJECT_LIFECYCLE: {
   GREENFIELD: string;
   IN_CONSTRUCTION: string;
@@ -329,6 +502,17 @@ export function checkFilePolicy(
   options?: PolicyCheckOptions
 ): PolicyCheckResult;
 export const diagnoseFileContent: typeof checkFilePolicy;
+
+export function checkFileLegalCompliance(
+  filePath: string,
+  content: string,
+  options?: LegalCheckOptions
+): LegalViolation[];
+
+export function auditProjectLegalCompliance(
+  rootDir?: string,
+  options?: LegalCheckOptions
+): LegalAuditReport;
 
 export function evaluateKissHeuristics(
   filePath: string,
@@ -370,12 +554,60 @@ export function evaluateCircuit(
 ): CircuitEvaluationResult;
 export function resetCircuit(rootDir?: string): void;
 
+export function validateCommitMessage(
+  rawMessage?: string,
+  options?: { rigidity?: string }
+): CommitValidationResult;
+export function evaluateCommitShellCommand(
+  payload?: SecurityPayload,
+  options?: { rigidity?: string }
+): SecurityVerdict;
+export function recordDailyCommitLog(
+  commitInfo?: DailyCommitInput | null,
+  options?: { rootDir?: string }
+): DailyCommitLogResult;
+
 export function auditNodeRuntime(options?: { version?: string }): Promise<NodeRuntimeAudit>;
 export function getInstalledVersion(targetDir: string): string;
 export function runFrameworkUpdate(
   targetDir?: string,
   options?: FrameworkUpdateOptions
 ): Promise<FrameworkUpdateResult>;
+
+export function compareSemver(a?: string, b?: string): -1 | 0 | 1;
+export function mergeHooksJson(
+  srcHooksPath: string,
+  destHooksPath: string,
+  options?: { targetDir?: string; isMobile?: boolean }
+): boolean;
+export function hasMobileAppSurface(rootDir?: string): boolean;
+export function detectMobileAppTargets(rootDir?: string): MobileAppTarget[];
+export function resolveUpstreamPlaybook(rootDir?: string): UpstreamPlaybookInfo;
+export function runUpstreamPlaybookGuard(
+  targetDir: string,
+  playbook?: UpstreamPlaybookInfo
+): { ran: boolean; status: number; critical: number; high: number; medium: number; verdictLine: string; rulePackLine: string };
+export function auditAppStoreCompliance(
+  rootDir?: string,
+  options?: { deep?: boolean }
+): AppStoreAuditReport;
+export function initReadinessTemplate(
+  targetDir?: string,
+  options?: { force?: boolean }
+): { created: boolean; path: string; reason?: string };
+export function evaluateAppStoreSubmitCommand(
+  payload?: SecurityPayload & { tool_name?: string; tool_input?: Record<string, any>; cwd?: string },
+  options?: { rootDir?: string; env?: Record<string, string | undefined> }
+): SecurityVerdict & { findings?: AppStoreFinding[] };
+export function resolveUpdateSource(
+  targetDir: string,
+  lockInfo?: { framework?: string; source?: string | null },
+  options?: { source?: string | null; framework?: string; envSource?: string | null }
+): AutoUpdateSource;
+export function checkAndAutoUpdate(
+  targetDir?: string,
+  options?: AutoUpdateOptions
+): AutoUpdateResult;
 
 export function detectProjectLifecycle(targetDir?: string): LifecycleDetection;
 export function runLifecycleAdvisor(

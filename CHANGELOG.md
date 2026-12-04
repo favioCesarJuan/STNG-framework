@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.4.0] - 2026-12-04
+
+### Added
+- **Anti-AI-Slop Landing & UI Directive (20 Prohibited Signals)**: Extended `.agents/rules/strict-styling-governance.md` and `.agents/skills/design-system-and-ui/SKILL.md` with the 20 Anti-AI-Slop landing & UI prohibitions without conflicting with existing 60-30-10 rules.
+- **Conditional Pre-Commit Style Guard (`.agents/hooks/pre-commit-style-guard.js`)**: Registered under `hooks.json` (`when: "ui"`), `scripts/pre-commit.sh`, `.agents/git-hooks/pre-commit`, and `session-auto-update.js` / `framework-updater.js` to verify every staged style/UI change before committing on UI/UX projects (zero exceptions).
+- **v2.4.0 Governance Suite**: Added `app-store-compliance-guard.js`, `git-commit-guard.js`, `post-edit-legal-check.js`, and `session-auto-update.js`.
+
+---
+
 ## [2.1.0] - 2026-11-20
 
 ### Added

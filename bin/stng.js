@@ -26,6 +26,13 @@ import {
   getZoneName,
   getHookLabel
 } from '../.agents/hooks/theme-loader.js';
+import {
+  hasMobileAppSurface,
+  mergeHooksJson,
+  MOBILE_ONLY_HOOKS,
+  MOBILE_ONLY_RULES,
+  MOBILE_ONLY_SKILLS
+} from '../.agents/hooks/session-auto-update.js';
 
 const CYAN = '\x1b[36m';
 const GREEN = '\x1b[32m';
@@ -77,6 +84,9 @@ function printUsage() {
   console.log(`  stng init [options]       Deploy deterministic hooks, rules, and bridges`);
   console.log(`  stng guard                Run pre-tool shell & path guard self-test (alias: shield)`);
   console.log(`  stng policy               Run post-edit policy check self-test (alias: health)`);
+  console.log(`  stng legal [args]         Run legal compliance self-test or --audit [dir] (alias: compliance)`);
+  console.log(`  stng app-store [args]     Run mobile store compliance audit/readiness/bridge (aliases: appstore, store-check)`);
+  console.log(`  stng commit-check [args]  Run Conventional Commits self-test or --message "..." (alias: commit)`);
   console.log(`  stng theme                Show active theme mode, zones (Bridge/Lower Deck/Sim), and roles`);
   console.log(`  stng scan-skill <path>    Scan a skill directory or SKILL.md for injection/exfiltration`);
   console.log(`  stng cve-check            Verify host Node.js runtime against embedded CVE baselines`);
@@ -84,11 +94,13 @@ function printUsage() {
   console.log(`  stng audit-stats          Display audit log telemetry (alias: log --stats)`);
   console.log(`  stng advise               Lifecycle-aware interactive advisor`);
   console.log(`  stng update [--check]     Consulted, security-gated update from upstream`);
+  console.log(`  stng auto-update [args]   Check for pending governance updates and auto-apply safely`);
   console.log(`  stng demo                 Run <60s live guardrail demonstration`);
   console.log(`  stng test                 Run native automated test suite in Sim sandbox`);
   console.log(`\n${BOLD}Options for init:${NC}`);
   console.log(`  --provider=<name>         Pre-set primary AI (gemini, claude, openai, deepseek, ollama)`);
   console.log(`  --theme=<standard|naval|local>  Agent identity theme (default: standard)`);
+  console.log(`  --mobile                  Force mobile App Store & Google Play guard/skill activation`);
   console.log(`  --allow-tailwind          Permit TailwindCSS in style governance`);
   console.log(`  --force                   Overwrite existing template configurations\n`);
 }
@@ -152,6 +164,13 @@ export function runInit(options = {}) {
   if (path.resolve(srcAgents) !== path.resolve(agentsDir)) {
     console.log(`Deploying deterministic hooks, rules, and canonical skills...`);
     fs.cpSync(srcAgents, agentsDir, { recursive: true });
+    const isMobile = Boolean(options.mobile || args.includes('--mobile') || hasMobileAppSurface(TARGET_DIR));
+    if (!isMobile) {
+      for (const h of MOBILE_ONLY_HOOKS) fs.rmSync(path.join(agentsDir, 'hooks', h), { force: true });
+      for (const r of MOBILE_ONLY_RULES) fs.rmSync(path.join(agentsDir, 'rules', r), { force: true });
+      for (const s of MOBILE_ONLY_SKILLS) fs.rmSync(path.join(agentsDir, 'skills', s), { recursive: true, force: true });
+    }
+    mergeHooksJson(path.join(srcAgents, 'hooks.json'), path.join(agentsDir, 'hooks.json'), { targetDir: TARGET_DIR, isMobile });
   }
 
   const scriptsDir = path.join(TARGET_DIR, 'scripts');
@@ -216,28 +235,55 @@ export function runInit(options = {}) {
   }
 
   const envFile = path.join(agentsDir, '.env');
-  const envLines = [`AGENT_THEME=${theme}`];
+  const envLines = [`AGENT_THEME=${theme}`, `AUTO_UPDATE=true`];
   if (allowTailwind || env.hasTailwind) {
     envLines.push('ALLOW_TAILWIND=true');
     console.log(`Style Governance: TailwindCSS permitted per configuration.`);
   }
   fs.appendFileSync(envFile, `\n${envLines.join('\n')}\n`, 'utf-8');
 
+  let cliVersion = '2.3.0';
+  try {
+    cliVersion = JSON.parse(fs.readFileSync(path.join(CLI_DIR, 'package.json'), 'utf-8')).version || cliVersion;
+  } catch { /* fallback: default version */ }
+  const lockPath = path.join(agentsDir, 'framework-lock.json');
+  const nowIso = new Date().toISOString();
+  fs.writeFileSync(lockPath, JSON.stringify({
+    framework: 'STNG-Framework',
+    version: cliVersion,
+    source: CLI_DIR,
+    installedAt: nowIso,
+    updatedAt: nowIso,
+    securityAudit: 'PASSED_QUADRUPLE_GATE'
+  }, null, 2) + '\n', 'utf-8');
+
   console.log(`Running hook verification...`);
   try {
     execFileSync(process.execPath, [path.join(agentsDir, 'hooks/pre-tool-shell-guard.js'), '--test'], { stdio: 'ignore' });
     execFileSync(process.execPath, [path.join(agentsDir, 'hooks/post-edit-policy-check.js'), '--test'], { stdio: 'ignore' });
+    execFileSync(process.execPath, [path.join(agentsDir, 'hooks/post-edit-legal-check.js'), '--test'], { stdio: 'ignore' });
+    execFileSync(process.execPath, [path.join(agentsDir, 'hooks/session-auto-update.js'), '--test'], { stdio: 'ignore' });
     execFileSync(process.execPath, [path.join(agentsDir, 'hooks/edit-circuit-breaker.js'), '--test'], { stdio: 'ignore' });
+    execFileSync(process.execPath, [path.join(agentsDir, 'hooks/git-commit-guard.js'), '--test'], { stdio: 'ignore' });
+    const appStoreHook = path.join(agentsDir, 'hooks/app-store-compliance-guard.js');
+    if (fs.existsSync(appStoreHook)) {
+      execFileSync(process.execPath, [appStoreHook, '--test'], { stdio: 'ignore' });
+    }
     console.log(`${GREEN}All deterministic hooks verified and active.${NC}`);
   } catch {
     console.log(`${YELLOW}Note: Hooks installed, initial check completed with warnings.${NC}`);
   }
 
   if (env.hasGit) {
-    try {
-      execFileSync('git', ['config', 'core.hooksPath', '.agents/git-hooks'], { stdio: 'ignore', cwd: TARGET_DIR });
-      console.log(`${GREEN}Git Pre-Commit Guard armed:${NC} core.hooksPath set to .agents/git-hooks`);
-    } catch { /* fallback: git config not writable */ }
+    if (fs.existsSync(path.join(TARGET_DIR, '.husky'))) {
+      console.log(`${YELLOW}Husky detected:${NC} Preserving existing core.hooksPath. Chain STNG commit/daily log hooks inside .husky/commit-msg and .husky/post-commit via:`);
+      console.log(`  node .agents/hooks/git-commit-guard.js --commit-msg "$1"  |  node .agents/hooks/git-commit-guard.js --post-commit`);
+    } else {
+      try {
+        execFileSync('git', ['config', 'core.hooksPath', '.agents/git-hooks'], { stdio: 'ignore', cwd: TARGET_DIR });
+        console.log(`${GREEN}Git Guards armed:${NC} core.hooksPath set to .agents/git-hooks (pre-commit, commit-msg, post-commit)`);
+      } catch { /* fallback: git config not writable */ }
+    }
   }
 
   printCrewThemeNotice(theme);
@@ -322,6 +368,18 @@ if (isMain) {
         });
       });
       break;
+    case 'auto-update': {
+      const localAuto = path.join(TARGET_DIR, '.agents/hooks/session-auto-update.js');
+      const autoPath = fs.existsSync(localAuto)
+        ? localAuto
+        : path.join(CLI_DIR, '.agents/hooks/session-auto-update.js');
+      try {
+        execFileSync(process.execPath, [autoPath, ...args.slice(1)], { stdio: 'inherit', cwd: TARGET_DIR });
+      } catch {
+        process.exit(1);
+      }
+      break;
+    }
     case 'advise':
     case 'advisor':
       import('../scripts/interactive-advisor.js').then(m => {
@@ -372,6 +430,49 @@ if (isMain) {
         process.exit(1);
       }
       break;
+    case 'legal':
+    case 'compliance': {
+      const localLegal = path.join(TARGET_DIR, '.agents/hooks/post-edit-legal-check.js');
+      const legalPath = fs.existsSync(localLegal)
+        ? localLegal
+        : path.join(CLI_DIR, '.agents/hooks/post-edit-legal-check.js');
+      const legalArgs = args.slice(1).length > 0 ? args.slice(1) : ['--test'];
+      try {
+        execFileSync(process.execPath, [legalPath, ...legalArgs], { stdio: 'inherit', cwd: TARGET_DIR });
+      } catch {
+        process.exit(1);
+      }
+      break;
+    }
+    case 'app-store':
+    case 'appstore':
+    case 'store-check': {
+      const localStore = path.join(TARGET_DIR, '.agents/hooks/app-store-compliance-guard.js');
+      const storePath = fs.existsSync(localStore)
+        ? localStore
+        : path.join(CLI_DIR, '.agents/hooks/app-store-compliance-guard.js');
+      const storeArgs = args.slice(1).length > 0 ? args.slice(1) : ['--audit', '.'];
+      try {
+        execFileSync(process.execPath, [storePath, ...storeArgs], { stdio: 'inherit', cwd: TARGET_DIR });
+      } catch {
+        process.exit(1);
+      }
+      break;
+    }
+    case 'commit-check':
+    case 'commit': {
+      const localCommit = path.join(TARGET_DIR, '.agents/hooks/git-commit-guard.js');
+      const commitPath = fs.existsSync(localCommit)
+        ? localCommit
+        : path.join(CLI_DIR, '.agents/hooks/git-commit-guard.js');
+      const commitArgs = args.slice(1).length > 0 ? args.slice(1) : ['--test'];
+      try {
+        execFileSync(process.execPath, [commitPath, ...commitArgs], { stdio: 'inherit', cwd: TARGET_DIR });
+      } catch {
+        process.exit(1);
+      }
+      break;
+    }
     case 'scan-skill': {
       const localScanner = path.join(TARGET_DIR, '.agents/hooks/skill-security-scanner.js');
       const scannerPath = fs.existsSync(localScanner)

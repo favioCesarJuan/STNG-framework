@@ -18,6 +18,20 @@ export {
   evaluateKissHeuristics
 } from './.agents/hooks/post-edit-policy-check.js';
 export {
+  checkFileLegalCompliance,
+  auditProjectLegalCompliance,
+  LEGAL_RULES
+} from './.agents/hooks/post-edit-legal-check.js';
+export {
+  APP_STORE_RULES,
+  detectMobileAppTargets,
+  hasMobileAppSurface,
+  auditAppStoreCompliance,
+  evaluateAppStoreSubmitCommand,
+  resolveUpstreamPlaybook,
+  initReadinessTemplate
+} from './.agents/hooks/app-store-compliance-guard.js';
+export {
   appendAuditLog,
   formatAuditTimestamp,
   appendLogEntry,
@@ -49,7 +63,21 @@ export {
   evaluateCircuit,
   resetCircuit
 } from './.agents/hooks/edit-circuit-breaker.js';
+export {
+  CONVENTIONAL_TYPES,
+  VAGUE_DESCRIPTIONS,
+  validateCommitMessage,
+  evaluateCommitShellCommand,
+  recordDailyCommitLog
+} from './.agents/hooks/git-commit-guard.js';
 export { auditNodeRuntime, SECURE_BASELINE } from './scripts/node-runtime-cve-check.js';
 export { runFrameworkUpdate, getInstalledVersion } from './scripts/framework-updater.js';
+export {
+  checkAndAutoUpdate,
+  compareSemver,
+  mergeHooksJson,
+  resolveUpdateSource,
+  DEFAULT_COOLDOWN_MS
+} from './.agents/hooks/session-auto-update.js';
 export { runLifecycleAdvisor, detectProjectLifecycle, PROJECT_LIFECYCLE } from './scripts/interactive-advisor.js';
 export { displayLogStats, runInit, printCrewThemeNotice, printThemeNotice } from './bin/stng.js';
