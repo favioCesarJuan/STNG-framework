@@ -41,8 +41,8 @@ pnpm run typecheck   # Verificación estricta tsc --noEmit vía JSDoc + types/in
 
 | Módulo | Ruta | Propósito |
 | :--- | :--- | :--- |
-| Runtime Unificado y Adaptadores | `.agents/hooks/runtime/` | `event-schema.js`, `adapters.js` (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), `dispatcher.js`, `adapter-config-generator.js`, `shell-analyzer.js`, `policy-loader.js`, `node-cve-baseline.js`. |
-| Auto-Actualización de Sesión | `.agents/hooks/session-auto-update.js` | Verifica actualizaciones en `sessionStart` y las aplica tras la Cuádruple Compuerta de Seguridad con rollback atómico. |
+| Runtime Unificado y Adaptadores | `.agents/hooks/runtime/` | `event-schema.js`, `adapters.js` (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), `dispatcher.js`, `adapter-config-generator.js`, `shell-analyzer.js`, `policy-loader.js`, `update-verifier.js`, `node-cve-baseline.js`. |
+| Auto-Actualización de Sesión | `.agents/hooks/session-auto-update.js` | Verifica actualizaciones en `sessionStart` (`AUTO_UPDATE_MODE=notify` por defecto), soporta `pinnedTag` y valida `.agents/integrity-manifest.json` (SHA-256) antes de actualizar con rollback atómico. |
 | Theme Loader | `.agents/hooks/theme-loader.js` | Resuelve temas `standard`, `naval` o `local` (fuera de Git), zonas (`Bridge` / `Lower Deck` / `Sim Deck`), etiquetas de hooks y formato `Mission Clock`. |
 | Pre-Tool Shell & Path Guard | `.agents/hooks/pre-tool-shell-guard.js` | Lexer POSIX + resolución realpath/symlinks que bloquea comandos destructivos ofuscados, escapes del workspace y auto-tampering. Soporta `SHIELD_RIGIDITY=standard \| strict \| fast-track`. |
 | Edit Circuit Breaker | `.agents/hooks/edit-circuit-breaker.js` | Detiene la ejecución si el mismo archivo supera el umbral de ediciones en la ventana deslizante (`preToolUse`). |
@@ -101,7 +101,7 @@ Ejemplo de `.agent-theme.local.json` no trackeado (ignorado por `.gitignore`):
 
 ```bash
 node ./bin/stng.js help
-node ./bin/stng.js init [--provider=gemini] [--theme=standard|naval|local] [--allow-tailwind] [--force]
+node ./bin/stng.js init [--provider=gemini] [--theme=standard|naval|local] [--profile=node-backend] [--packs=ui-style,legal-advisory] [--adapters=all] [--allow-tailwind] [--force]
 node ./bin/stng.js theme
 node ./bin/stng.js guard                  # Self-test de guardia shell y rutas (alias: shield)
 node ./bin/stng.js policy                 # Self-test de políticas y heurísticas KISS (alias: health)
@@ -110,7 +110,7 @@ node ./bin/stng.js cve-check              # Auditoría offline de baseline CVE d
 node ./bin/stng.js circuit:reset          # Reiniciar contadores de circuit-breaker
 node ./bin/stng.js audit-stats            # Telemetría de auditoría y Cold Reviews (alias: log --stats)
 node ./bin/stng.js advise                 # Asesor de ciclo de vida del repositorio
-node ./bin/stng.js update [--check]       # Actualizador consultado con Aduana de Seguridad
+node ./bin/stng.js update [--check]       # Actualizador con verificación de integridad SHA-256
 node ./bin/stng.js demo                   # Demo reproducible en <1s
 node ./bin/stng.js test                   # Ejecutar suite node --test en Simulation Sandbox
 ```
@@ -126,7 +126,18 @@ node ./bin/stng.js test                   # Ejecutar suite node --test en Simula
 
 ---
 
+## Runtime Base vs. Policy Packs Opcionales
+
+STNG separa el **Runtime Base** (activo en todos los perfiles) de los **Policy Packs Opcionales** configurables en `.agents/policy.json#packs` (o vía `stng init --packs=...`):
+- **Runtime Base (Siempre Activo)**: `pre-tool-shell-guard`, `edit-circuit-breaker`, `post-edit-policy-check` (KISS y anti-polling), `git-commit-guard`, `skill-security-scanner`, `monorepo-cascade-scope`, `audit-log-writer` y `session-auto-update` (`notify` por defecto + verificación SHA-256).
+- **Policy Packs Opcionales**:
+  - `ui-style`: Activa `pre-commit-style-guard` (Anti-AI-Slop y reglas de estilos).
+  - `legal-advisory`: Activa `post-edit-legal-check` (heurísticas estáticas orientativas; no constituye certificación legal).
+  - `mobile-store`: Activa `app-store-compliance-guard` (verificaciones previas a App Store / Google Play).
+
+---
+
 ## Estado y Herramientas Externas
-- **Implementado y verificado (`v2.5.0`):** Runtime Unificado y 5 Adaptadores (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), política adaptativa `.agents/policy.json` con 7 perfiles, 10 hooks deterministas, lexer POSIX y guardias de symlinks/realpath, política CVE/greenfield de Node, Monorepo Cascade v2, observabilidad JSONL, reglas `.semgrep.yml`, API ESM (`index.js`) y CLI `stng` (`node --test`).
+- **Implementado y verificado (`v2.6.0`):** Contratos oficiales por proveedor (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), `stdout` JSON estricto en modo evento, `AUTO_UPDATE_MODE=notify` + `.agents/integrity-manifest.json` (SHA-256), Runtime Base vs. Policy Packs Opcionales, cero self-warnings (`pnpm run self:audit`), verificación live CLI (`scripts/verify-live-cli.sh`), política adaptativa `.agents/policy.json` con 7 perfiles, 10 hooks deterministas, lexer POSIX y guardias de symlinks/realpath, política CVE/greenfield de Node, Monorepo Cascade v2, observabilidad JSONL, reglas `.semgrep.yml`, API ESM (`index.js`) y CLI `stng` (`node --test`).
 - **Seguridad y Compatibilidad:** Ver [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) y [docs/COMPATIBILITY_MATRIX.md](docs/COMPATIBILITY_MATRIX.md).
 - **Binarios externos opcionales:** `skillspector` y `semgrep` amplían los escaneos cuando están disponibles en `PATH`; los checks nativos de Node.js funcionan offline sin ellos.

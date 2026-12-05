@@ -1,6 +1,6 @@
 {
   "name": "stng-framework",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Structured Tactical Node Governance (STNG) — Deterministic Agent Governance Runtime: multi-provider hook adapters, shell & path guards, edit circuit breakers, adaptive policies, skill security scanning, observability, and monorepo cascade scoping.",
   "main": "index.js",
   "types": "./types/index.d.ts",
@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit",
     "demo": "node ./examples/quickstart-demo.js",
     "docs:verify": "node scripts/verify-docs.js",
+    "self:audit": "node scripts/self-audit.js",
+    "manifest:generate": "node scripts/generate-integrity-manifest.js",
     "guard:shell": "node .agents/hooks/pre-tool-shell-guard.js --test",
     "guard:node": "node scripts/node-runtime-cve-check.js --test",
     "guard:sast": "semgrep scan --config .semgrep.yml --disable-version-check --metrics=off .",

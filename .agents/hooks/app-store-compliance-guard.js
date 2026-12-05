@@ -9,30 +9,20 @@ import { fileURLToPath } from 'node:url';
 import { getHookLabel } from './theme-loader.js';
 import { verifySkillIntegrity } from './skill-security-scanner.js';
 import { readHookStdin, parseProviderPayload, emitProviderResponse } from './runtime/adapters.js';
+import {
+  APP_STORE_RULES,
+  SKIP_DIRS,
+  CODE_EXTS,
+  REQUIRED_REASON_DEPS,
+  RESTRICTED_AND_PERMS
+} from './runtime/app-store-rules.js';
+
+export { APP_STORE_RULES };
 
 const storeLabel = () => getHookLabel('appstore');
 const simLabel = () => getHookLabel('sim');
 
-export const APP_STORE_RULES = [
-  { id: 'APPSTORE_PRIVACY_MANIFEST_MISSING', name: 'Apple Privacy Manifest (PrivacyInfo.xcprivacy)', platform: 'ios', guideline: 'Apple 5.1.1 / Required Reason API', severity: 'CRITICAL', message: 'Required-reason APIs or native iOS project found without PrivacyInfo.xcprivacy or expo.ios.privacyManifests.', fix: 'Add PrivacyInfo.xcprivacy and/or expo.ios.privacyManifests in app.json.' },
-  { id: 'APPSTORE_ACCOUNT_DELETION_MISSING', name: 'In-App Account Deletion Flow', platform: 'both', guideline: 'Apple 5.1.1(v) & Google Play Data Deletion', severity: 'CRITICAL', message: 'Account registration flow detected in mobile app without an in-app account deletion flow.', fix: 'Add an in-app delete-account action + server cascade, or annotate @appstore-no-account-creation.' },
-  { id: 'APPSTORE_APP_IDENTIFIERS_MISSING', name: 'Production Bundle ID & Android Package', platform: 'both', guideline: 'App Store Connect / Play Console', severity: 'CRITICAL', message: 'Missing or placeholder iOS bundleIdentifier or Android package in mobile config.', fix: 'Set unique reverse-DNS ios.bundleIdentifier and android.package in app.json.' },
-  { id: 'APPSTORE_IOS_PURPOSE_STRINGS', name: 'iOS Permission Purpose Strings', platform: 'ios', guideline: 'Apple 5.1.1(ii)', severity: 'CRITICAL', message: 'Hardware/sensor permissions declared without clear user-facing NS*UsageDescription strings.', fix: 'Add descriptive NS*UsageDescription strings (>=15 chars) and justify Always-Location distinctly.' },
-  { id: 'APPSTORE_READINESS_FAILED', name: 'Manual Submission Readiness Attestation', platform: 'both', guideline: 'Pre-Submission Human Checklist', severity: 'CRITICAL', message: '.app-review-readiness.json marks one or more mandatory submission checks as "fail".', fix: 'Resolve failing manual checks and update .app-review-readiness.json before submitting.' },
-  { id: 'APPSTORE_IOS_EXPORT_COMPLIANCE', name: 'iOS Export Compliance Key', platform: 'ios', guideline: 'Apple Export Compliance', severity: 'HIGH', message: 'ITSAppUsesNonExemptEncryption is not configured in Info.plist or expo.ios.infoPlist.', fix: 'Set expo.ios.infoPlist.ITSAppUsesNonExemptEncryption (false for standard HTTPS/TLS).' },
-  { id: 'APPSTORE_ANDROID_DEPRECATED_PERMISSIONS', name: 'Android Target SDK & Restricted Permissions', platform: 'android', guideline: 'Google Play Target API & Permissions', severity: 'HIGH', message: 'Restricted/deprecated Android permissions or targetSdkVersion below 35 detected.', fix: 'Remove READ_EXTERNAL_STORAGE/WRITE_EXTERNAL_STORAGE or restricted permissions and target API >= 35.' },
-  { id: 'APPSTORE_EXTERNAL_PAYMENT_RISK', name: 'Digital Goods vs. External Payment Checkout', platform: 'both', guideline: 'Apple 3.1.1 & Google Play Billing', severity: 'HIGH', message: 'External payment SDK/portal detected in mobile app without StoreKit/IAP or physical-goods exemption.', fix: 'Use StoreKit/Play Billing for digital goods or add // @appstore-exempt-physical-goods for physical goods.' },
-  { id: 'APPSTORE_PRIVACY_POLICY_MISSING', name: 'In-App Privacy Policy Reference', platform: 'both', guideline: 'Apple 5.1.1 & Play Data Safety', severity: 'HIGH', message: 'No Privacy Policy link or reference found inside mobile app sources or config.', fix: 'Publish a Privacy Policy URL and link it inside mobile settings/signup and store metadata.' },
-  { id: 'APPSTORE_PLACEHOLDER_CONTENT', name: 'Placeholder Brand/Text Detection', platform: 'both', guideline: 'Apple 2.1 / Metadata Quality', severity: 'HIGH', message: 'Generic mobile app name/slug ("mobile"/"app") or placeholder text detected.', fix: 'Set real branding in app.json and remove placeholder strings (lorem ipsum, example.com).' },
-  { id: 'APPSTORE_MOBILE_SENSITIVE_STORAGE', name: 'Unencrypted Mobile Sensitive Storage', platform: 'both', guideline: 'Mobile Privacy & Data Safety', severity: 'HIGH', message: 'Sensitive tokens or PII/health keys written to plain AsyncStorage/localStorage.', fix: 'Use SecureStore/Keychain or encrypted SQLite for tokens and sensitive personal/health data.' },
-  { id: 'APPSTORE_READINESS_UNATTESTED', name: 'Manual Readiness Checks Unattested', platform: 'both', guideline: 'Static Scan Boundary', severity: 'WARNING', message: 'No .app-review-readiness.json found; static scan cannot prove demo account, live backend, or screenshots.', fix: 'Run `stng app-store --init-readiness` (or `iss app-store --init-readiness`) and record manual checks.' }
-];
-
 const SHELL_TOOLS = new Set(['run_command', 'bash', 'execute_command', 'shell', 'run_shell_command', 'powershell', 'execute_bash', 'run_terminal_command', 'execute', 'launch-process', 'execute_pwsh', 'execute_cmd']);
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.expo', '.turbo', 'target', 'Pods', 'DerivedData', '__pycache__', '.agents']);
-const CODE_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.dart', '.swift', '.kt', '.java', '.m', '.json']);
-const REQUIRED_REASON_DEPS = ['expo-secure-store', 'expo-sqlite', 'expo-localization', 'expo-file-system', '@react-native-async-storage/async-storage', 'react-native-device-info'];
-const RESTRICTED_AND_PERMS = ['READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE', 'REQUEST_INSTALL_PACKAGES', 'QUERY_ALL_PACKAGES', 'READ_SMS', 'READ_CALL_LOG'];
 
 const PKG_INSTALL_SEG_REGEX = /^(?:npm|pnpm|yarn|bun|brew|pip3?|gem|cargo)\s+(?:install|add|i|uninstall|remove)\b/i;
 const SUBMIT_CMD_REGEX = /\b(?:eas(?:\s+--?[a-z0-9-]+(?:[=\s][^\s;&|]+)?)*\s+(?:submit|build)|fastlane\s+(?:run\s+|(?:ios|android|mac)\s+)?(?:deliver|pilot|supply|submit|release|beta|deploy|production|prod|publish|appstore|testflight|upload_to_[a-z_]+)|xcrun\s+(?:altool|notarytool)|xcodebuild\b[^;&|]*\barchive\b|gradlew?\b[^;&|]*(?:bundleRelease|assembleRelease|publish[a-zA-Z]*(?:Bundle|Apk|Apps)|promote[a-zA-Z]*Artifact)|flutter\s+build\s+(?:ipa|appbundle|apk|ios)|expo\s+(?:submit|upload:(?:ios|android)|build:(?:ios|android))|cap\s+build|tauri\s+(?:ios|android)\s+build|asc\s+(?:builds?\s+upload|submissions?\s+(?:create|submit)|review-submissions?)|app-store-connect\s+publish)\b/i;
@@ -71,47 +61,10 @@ function readAgentEnv(root) {
 }
 
 /**
- * @typedef {Object} MobileAppTarget
- * @property {string} relPath
- * @property {string} absPath
- * @property {string} framework
- * @property {Array<'ios'|'android'>} platforms
- * @property {boolean} hasNativeIos
- * @property {boolean} hasNativeAndroid
- * @property {boolean} hasExpoConfig
- *
- * @typedef {Object} AppStoreFinding
- * @property {string} ruleId
- * @property {string} platform
- * @property {string} guideline
- * @property {string} severity
- * @property {string} target
- * @property {string} file
- * @property {string} message
- * @property {string} fix
- *
- * @typedef {Object} UpstreamPlaybookInfo
- * @property {boolean} installed
- * @property {string|null} rootDir
- * @property {string|null} guardPath
- * @property {string|null} version
- * @property {string} license
- *
- * @typedef {Object} AppStoreAuditReport
- * @property {string} targetDir
- * @property {boolean} mobileSurfaceDetected
- * @property {MobileAppTarget[]} targets
- * @property {string[]} desktopMacosTargets
- * @property {boolean} ok
- * @property {number} criticalCount
- * @property {number} highCount
- * @property {number} warningCount
- * @property {AppStoreFinding[]} issues
- * @property {string[]} passed
- * @property {string[]} warnings
- * @property {string[]} failures
- * @property {UpstreamPlaybookInfo} upstreamPlaybook
- * @property {Array<{ target: string, status: number, critical: number, high: number, medium: number, verdictLine: string }>} deepResults
+ * @typedef {{ relPath: string, absPath: string, framework: string, platforms: Array<'ios'|'android'>, hasNativeIos: boolean, hasNativeAndroid: boolean, hasExpoConfig: boolean }} MobileAppTarget
+ * @typedef {{ ruleId: string, platform: string, guideline: string, severity: string, target: string, file: string, message: string, fix: string }} AppStoreFinding
+ * @typedef {{ installed: boolean, rootDir: string|null, guardPath: string|null, version: string|null, license: string }} UpstreamPlaybookInfo
+ * @typedef {{ targetDir: string, mobileSurfaceDetected: boolean, targets: MobileAppTarget[], desktopMacosTargets: string[], ok: boolean, criticalCount: number, highCount: number, warningCount: number, issues: AppStoreFinding[], passed: string[], warnings: string[], failures: string[], upstreamPlaybook: UpstreamPlaybookInfo, deepResults: Array<{ target: string, status: number, critical: number, high: number, medium: number, verdictLine: string }> }} AppStoreAuditReport
  */
 
 /** @param {string} ruleId @param {string} targetRel @param {string} file @param {string} [customMsg] @returns {AppStoreFinding} */

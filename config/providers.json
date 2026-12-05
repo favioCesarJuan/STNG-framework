@@ -2,13 +2,14 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "version": "2.0.0",
   "framework": "stng-governance-core",
-  "description": "Multi-Provider Model Matrix with Execution Parameters and Role Mapping",
+  "description": "Multi-Provider Model Matrix Reference (STNG hooks execute deterministically without LLM API calls)",
+  "catalogUpdatedAt": "2026-12-05",
   "providers": {
     "gemini": {
       "name": "Google Gemini",
       "envKey": "GEMINI_API_KEY",
-      "orchestratorModel": "gemini-3-pro",
-      "mechanicModel": "gemini-2.5-flash",
+      "orchestratorModel": "gemini-4-carbon",
+      "mechanicModel": "gemini-3.8-flash",
       "reasoningEffort": "high",
       "contextWindow": 1048576,
       "temperature": {
@@ -17,21 +18,21 @@
         "mechanical": 0.0
       },
       "roles": {
-        "lead-orchestrator": "gemini-3-pro",
-        "systems-logic-analyst": "gemini-3-pro",
-        "architecture-lead": "gemini-3-pro",
-        "meta-critic-evaluator": "gemini-3-pro",
-        "security-guardrail": "gemini-2.5-flash",
-        "quality-health-auditor": "gemini-2.5-flash",
-        "ux-design-enforcer": "gemini-2.5-flash",
-        "test-automation-runner": "gemini-2.5-flash"
+        "lead-orchestrator": "gemini-4-carbon",
+        "systems-logic-analyst": "gemini-4-carbon",
+        "architecture-lead": "gemini-4-carbon",
+        "meta-critic-evaluator": "gemini-4-carbon",
+        "security-guardrail": "gemini-3.8-flash",
+        "quality-health-auditor": "gemini-3.8-flash",
+        "ux-design-enforcer": "gemini-3.8-flash",
+        "test-automation-runner": "gemini-3.8-flash"
       }
     },
     "claude": {
       "name": "Anthropic Claude",
       "envKey": "ANTHROPIC_API_KEY",
-      "orchestratorModel": "claude-sonnet-4-6",
-      "mechanicModel": "claude-haiku-4-5",
+      "orchestratorModel": "claude-sonnet-5-5",
+      "mechanicModel": "claude-haiku-5-5",
       "reasoningEffort": "extended_thinking",
       "contextWindow": 200000,
       "temperature": {
@@ -40,21 +41,21 @@
         "mechanical": 0.0
       },
       "roles": {
-        "lead-orchestrator": "claude-sonnet-4-6",
-        "systems-logic-analyst": "claude-sonnet-4-6",
-        "architecture-lead": "claude-sonnet-4-6",
-        "meta-critic-evaluator": "claude-sonnet-4-6",
-        "security-guardrail": "claude-haiku-4-5",
-        "quality-health-auditor": "claude-haiku-4-5",
-        "ux-design-enforcer": "claude-haiku-4-5",
-        "test-automation-runner": "claude-haiku-4-5"
+        "lead-orchestrator": "claude-sonnet-5-5",
+        "systems-logic-analyst": "claude-sonnet-5-5",
+        "architecture-lead": "claude-sonnet-5-5",
+        "meta-critic-evaluator": "claude-opus-5-5",
+        "security-guardrail": "claude-haiku-5-5",
+        "quality-health-auditor": "claude-haiku-5-5",
+        "ux-design-enforcer": "claude-haiku-5-5",
+        "test-automation-runner": "claude-haiku-5-5"
       }
     },
     "openai": {
       "name": "OpenAI",
       "envKey": "OPENAI_API_KEY",
-      "orchestratorModel": "gpt-5.2",
-      "mechanicModel": "gpt-5-mini",
+      "orchestratorModel": "gpt-6.2-sol",
+      "mechanicModel": "gpt-6-luna",
       "reasoningEffort": "medium",
       "contextWindow": 200000,
       "temperature": {
@@ -63,14 +64,14 @@
         "mechanical": 0.0
       },
       "roles": {
-        "lead-orchestrator": "gpt-5.2",
-        "systems-logic-analyst": "gpt-5.2",
-        "architecture-lead": "gpt-5.2",
-        "meta-critic-evaluator": "gpt-5.2",
-        "security-guardrail": "gpt-5-mini",
-        "quality-health-auditor": "gpt-5-mini",
-        "ux-design-enforcer": "gpt-5-mini",
-        "test-automation-runner": "gpt-5-mini"
+        "lead-orchestrator": "gpt-6.2-sol",
+        "systems-logic-analyst": "gpt-6.2-astra",
+        "architecture-lead": "gpt-6.2-sol",
+        "meta-critic-evaluator": "gpt-6.2-astra",
+        "security-guardrail": "gpt-6-luna",
+        "quality-health-auditor": "gpt-6-luna",
+        "ux-design-enforcer": "gpt-6-luna",
+        "test-automation-runner": "gpt-6-luna"
       }
     },
     "deepseek": {

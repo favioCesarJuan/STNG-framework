@@ -41,8 +41,8 @@ pnpm run typecheck   # Strict tsc --noEmit verification via JSDoc + types/index.
 
 | Module | Path | Purpose |
 | :--- | :--- | :--- |
-| Unified Hook Runtime & Adapters | `.agents/hooks/runtime/` | `event-schema.js`, `adapters.js` (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), `dispatcher.js`, `adapter-config-generator.js`, `shell-analyzer.js`, `policy-loader.js`, `node-cve-baseline.js`. |
-| Session Auto-Update | `.agents/hooks/session-auto-update.js` | Checks for pending governance updates on `sessionStart` and applies verified updates through the Quadruple Security Gate with atomic rollback. |
+| Unified Hook Runtime & Adapters | `.agents/hooks/runtime/` | `event-schema.js`, `adapters.js` (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), `dispatcher.js`, `adapter-config-generator.js`, `shell-analyzer.js`, `policy-loader.js`, `update-verifier.js`, `node-cve-baseline.js`. |
+| Session Auto-Update | `.agents/hooks/session-auto-update.js` | Checks for pending governance updates on `sessionStart` (`AUTO_UPDATE_MODE=notify` by default), supports `pinnedTag`, and verifies `.agents/integrity-manifest.json` (SHA-256) before any update with atomic rollback. |
 | Theme Loader | `.agents/hooks/theme-loader.js` | Resolves `standard`, `naval`, or untracked `local` themes, deck zones (`Bridge` / `Lower Deck` / `Sim Deck`), hook labels, and Mission Clock formatting. |
 | Pre-Tool Shell & Path Guard | `.agents/hooks/pre-tool-shell-guard.js` | POSIX shell lexer + symlink/realpath resolution blocking obfuscated destructive commands, workspace escapes, and governance self-tampering. Supports `SHIELD_RIGIDITY=standard \| strict \| fast-track`. |
 | Edit Circuit Breaker | `.agents/hooks/edit-circuit-breaker.js` | Halts execution if the same file is edited beyond threshold within sliding window (`preToolUse`). |
@@ -101,7 +101,7 @@ Example untracked `.agent-theme.local.json` (excluded from Git via `.gitignore`)
 
 ```bash
 node ./bin/stng.js help
-node ./bin/stng.js init [--provider=gemini] [--theme=standard|naval|local] [--profile=node-backend] [--adapters=all] [--allow-tailwind] [--force]
+node ./bin/stng.js init [--provider=gemini] [--theme=standard|naval|local] [--profile=node-backend] [--packs=ui-style,legal-advisory] [--adapters=all] [--allow-tailwind] [--force]
 node ./bin/stng.js hook --event=preToolUse --adapter=auto
 node ./bin/stng.js adapters [install --target=claude|gemini|cursor|all | status]
 node ./bin/stng.js cascade --staged --json
@@ -135,7 +135,18 @@ node ./bin/stng.js test                   # Run native node --test suite in Simu
 
 ---
 
+## Core Runtime vs. Opt-In Policy Packs
+
+STNG separates the **Core Governance Runtime** (active in all profiles) from domain-specific **Opt-In Policy Packs** configured in `.agents/policy.json#packs` (or via `stng init --packs=...`):
+- **Core Runtime (Always On)**: `pre-tool-shell-guard`, `edit-circuit-breaker`, `post-edit-policy-check` (KISS & anti-polling), `git-commit-guard`, `skill-security-scanner`, `monorepo-cascade-scope`, `audit-log-writer`, and `session-auto-update` (`notify` default + SHA-256 manifest verification).
+- **Opt-In Policy Packs**:
+  - `ui-style`: Enables `pre-commit-style-guard` (Anti-AI-Slop & Tailwind/inline-style checks).
+  - `legal-advisory`: Enables `post-edit-legal-check` (static heuristic warnings; advisory only, not legal certification).
+  - `mobile-store`: Enables `app-store-compliance-guard` (App Store & Google Play release checks).
+
+---
+
 ## Status & External Tooling
-- **Implemented & Tested (`v2.5.0`):** Unified Hook Runtime & 5 Provider Adapters (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), adaptive `.agents/policy.json` with 7 profiles, 10 deterministic hook modules, POSIX shell lexer & symlink/realpath guard, Node CVE & greenfield policy, Monorepo Cascade v2, JSONL observability, `.semgrep.yml` rules, programmatic ESM API (`index.js`), and `stng` CLI (`node --test`).
+- **Implemented & Tested (`v2.6.0`):** Official provider hook contracts (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), strict JSON-only `stdout` in event mode, `AUTO_UPDATE_MODE=notify` + SHA-256 `.agents/integrity-manifest.json`, Core Runtime vs. Opt-In Policy Packs, zero self-warnings (`pnpm run self:audit`), live CLI schema verification (`scripts/verify-live-cli.sh`), adaptive `.agents/policy.json` with 7 profiles, 10 deterministic hook modules, POSIX shell lexer & symlink/realpath guard, Node CVE & greenfield policy, Monorepo Cascade v2, JSONL observability, `.semgrep.yml` rules, programmatic ESM API (`index.js`), and `stng` CLI (`node --test`).
 - **Security & Compatibility Docs:** See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and [docs/COMPATIBILITY_MATRIX.md](docs/COMPATIBILITY_MATRIX.md).
 - **Optional External Binaries:** `skillspector` CLI integration and Semgrep CI scanning enhance checks when installed on `PATH`; built-in Node.js checks work offline without them.
