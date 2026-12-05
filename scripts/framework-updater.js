@@ -20,6 +20,7 @@ import path from 'node:path';
 import os from 'node:os';
 import readline from 'node:readline';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { evaluateSecurity } from '../.agents/hooks/pre-tool-shell-guard.js';
 import { verifySkillIntegrity } from '../.agents/hooks/skill-security-scanner.js';
 import { auditNodeRuntime } from './node-runtime-cve-check.js';
@@ -86,7 +87,8 @@ export async function runQuadrupleSecurityGate(quarantinedDir) {
         rel.startsWith('.git/') ||
         rel.startsWith('test/') ||
         rel.startsWith('examples/') ||
-        rel.endsWith('pre-tool-shell-guard.js')
+        rel.endsWith('pre-tool-shell-guard.js') ||
+        rel.endsWith('shell-analyzer.js')
       ) continue;
       if (fs.existsSync(full) && fs.statSync(full).isFile() && (full.endsWith('.js') || full.endsWith('.sh'))) {
         const content = fs.readFileSync(full, 'utf-8');
@@ -340,7 +342,7 @@ export async function runFrameworkUpdate(targetDir = process.cwd(), options = {}
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const checkOnly = process.argv.includes('--check');
   const autoYes = process.argv.includes('--yes') || process.argv.includes('-y');
   const srcArg = process.argv.find(a => a.startsWith('--source='));

@@ -14,11 +14,14 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { getHookLabel } from './theme-loader.js';
 import { evaluateSecurity } from './pre-tool-shell-guard.js';
 import { verifySkillIntegrity } from './skill-security-scanner.js';
 import { appendAuditLog } from './audit-log-writer.js';
 import { hasUiSurface } from './pre-commit-style-guard.js';
+import { evaluateNodeRuntimePolicy } from './runtime/node-cve-baseline.js';
+import { readHookStdin, parseProviderPayload, emitProviderResponse } from './runtime/adapters.js';
 
 export const DEFAULT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 export const MOBILE_ONLY_HOOKS = new Set(['app-store-compliance-guard.js']);
@@ -192,7 +195,7 @@ function runSecurityGates(quarantinedDir) {
   try {
     for (const f of fs.readdirSync(quarantinedDir, { recursive: true })) {
       const rel = f.toString().replace(/\\/g, '/');
-      if (/^(?:node_modules|\.git|test|examples)\//.test(rel) || rel.endsWith('pre-tool-shell-guard.js')) continue;
+      if (/^(?:node_modules|\.git|test|examples)\//.test(rel) || rel.endsWith('pre-tool-shell-guard.js') || rel.endsWith('shell-analyzer.js')) continue;
       const full = path.join(quarantinedDir, rel);
       if (!fs.existsSync(full) || !fs.statSync(full).isFile() || (!full.endsWith('.js') && !full.endsWith('.sh'))) continue;
       const raw = fs.readFileSync(full, 'utf-8');
@@ -217,9 +220,9 @@ function runSecurityGates(quarantinedDir) {
       if (!res.passed || res.score < 85) return { passed: false, reason: `Skill '${entry}' failed integrity score (${res.score}/100).` };
     }
   }
-  const [maj, min, pat] = process.version.replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
-  if ((maj === 18 && (min < 20 || (min === 20 && pat < 4))) || (maj === 20 && (min < 15 || (min === 15 && pat < 1))) || (maj === 22 && (min < 4 || (min === 4 && pat < 1)))) {
-    return { passed: false, reason: `Host Node.js runtime (${process.version}) is below CVE baseline.` };
+  const nodeAudit = evaluateNodeRuntimePolicy({ label: updaterLabel() });
+  if (!nodeAudit.ok) {
+    return { passed: false, reason: nodeAudit.findings[0] || `Host Node.js runtime (${process.version}) is below CVE baseline.` };
   }
   return { passed: true };
 }
@@ -402,15 +405,26 @@ async function runCli() {
   const args = process.argv.slice(2);
   if (args.includes('--test')) { runSelfTest(); return; }
   if (args.length === 0) {
-    const raw = await readStdinSafe(150);
+    const raw = await readHookStdin(150);
     if (raw.trim().startsWith('{')) {
       try {
         const payload = JSON.parse(raw);
-        if (payload && ('hookEventName' in payload || 'cwd' in payload || 'workspacePaths' in payload)) {
-          const res = checkAndAutoUpdate(payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : process.cwd()), { quiet: true });
-          const msg = res.status === 'updated' ? `${updaterLabel()}: Auto-updated ${res.framework} (${res.currentVersion} -> ${res.upstreamVersion}).` : res.status === 'update_available' ? `${updaterLabel()}: Update pending (${res.currentVersion} -> ${res.upstreamVersion}).` : (res.status === 'blocked' || res.status === 'rollback') ? `${updaterLabel()}: Update ${res.status} (${res.reason || res.error || 'security'}).` : null;
-          console.log(JSON.stringify(msg ? { injectSteps: [{ systemMessage: { systemMessage: msg } }] } : {}));
-          process.exit(0);
+        if (payload && ('hookEventName' in payload || 'hook_event_name' in payload || 'cwd' in payload || 'workspacePaths' in payload || 'workspace_roots' in payload)) {
+          const event = parseProviderPayload(payload, { eventType: 'sessionStart' });
+          const res = checkAndAutoUpdate(event.cwd, { quiet: true });
+          const msg = res.status === 'updated'
+            ? `${updaterLabel()}: Auto-updated ${res.framework} (${res.currentVersion} -> ${res.upstreamVersion}).`
+            : res.status === 'update_available'
+              ? `${updaterLabel()}: Update pending (${res.currentVersion} -> ${res.upstreamVersion}).`
+              : (res.status === 'blocked' || res.status === 'rollback')
+                ? `${updaterLabel()}: Update ${res.status} (${res.reason || res.error || 'security'}).`
+                : '';
+          emitProviderResponse({
+            decision: 'allow',
+            hookName: 'session-auto-update',
+            systemMessage: msg || undefined
+          }, event);
+          return;
         }
       } catch { /* fallback: non-JSON stdin treated as CLI mode */ }
     }
@@ -424,4 +438,4 @@ async function runCli() {
   process.exit(res.status === 'blocked' || res.status === 'rollback' ? 1 : 0);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) runCli();
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) runCli();

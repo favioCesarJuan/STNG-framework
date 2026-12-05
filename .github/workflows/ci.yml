@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [18, 20, 22]
+        node-version: [18, 20, 22, 24]
 
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +32,15 @@ jobs:
         run: |
           node examples/quickstart-demo.js
           node examples/quickstart-demo.js --theme=naval
+
+      - name: Verify Documentation & Contract Parity
+        run: node scripts/verify-docs.js
+
+      - name: Smoke Test Multi-Provider Hook Dispatcher
+        run: |
+          echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"pnpm test"}}' | node .agents/hooks/runtime/dispatcher.js --adapter=claude --event=preToolUse
+          echo '{"hook_event_name":"BeforeTool","tool_name":"run_shell_command","tool_input":{"command":"pnpm test"}}' | node .agents/hooks/runtime/dispatcher.js --adapter=gemini --event=preToolUse
+          echo '{"hook_event_name":"beforeShellExecution","command":"pnpm test"}' | node .agents/hooks/runtime/dispatcher.js --adapter=cursor --event=preToolUse
 
       - name: Validate hooks.json and mcp-servers.config.json Schemas
         run: |

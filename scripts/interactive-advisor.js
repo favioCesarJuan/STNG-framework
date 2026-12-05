@@ -121,6 +121,11 @@ export function generateRecommendations(stage, gaps) {
 
   if (stage === PROJECT_LIFECYCLE.GREENFIELD) {
     recommendations.push({
+      category: 'Runtime & Stack (Últimas Versiones Estables)',
+      title: 'Usar Última LTS Estable de Node.js (v24.x) y Dependencias Estables Vigentes',
+      details: 'En proyectos nuevos fijar siempre la última versión LTS estable de Node.js (.nvmrc / engines.node), pnpm estable y las últimas versiones estables de frameworks/librerías (nunca templates obsoletos).'
+    });
+    recommendations.push({
       category: 'Arquitectura & Estructura',
       title: 'Definir Arquitectura Modular Limpia desde el Día 1',
       details: 'Organiza el código en src/ con separación de capas (domain, application, infrastructure). Evita el acoplamiento temprano.'

@@ -1,12 +1,12 @@
 #!/bin/bash
 set -e
 
-CHANGED_FILES=$(git status --porcelain | awk '{print $2}')
-
-if [ -z "$CHANGED_FILES" ]; then
-  echo "[CASCADE SCOPE]: No changed files detected in workspace."
-  exit 0
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 echo "[CASCADE SCOPE]: Computing cascade impact across monorepo topology..."
-node .agents/hooks/monorepo-cascade-scope.js $CHANGED_FILES
+if [ "$#" -gt 0 ]; then
+  node "$ROOT_DIR/.agents/hooks/monorepo-cascade-scope.js" "$@"
+else
+  node "$ROOT_DIR/.agents/hooks/monorepo-cascade-scope.js" --staged
+fi

@@ -1,6 +1,6 @@
 # STNG-framework Operational Manual
 
-> **Structured Tactical Node Governance (`stng-governance-core` v2.1.0)** — Zero-dependency deterministic governance runtime for Node.js `>=18.0.0`.
+> **Structured Tactical Node Governance (`stng-governance-core` v2.5.0)** — Zero-dependency deterministic Agent Governance Runtime for Node.js `>=18.0.0`.
 
 ---
 
@@ -60,16 +60,25 @@ import {
 ---
 
 ## 3. CLI Reference (`bin/stng.js`)
-- `stng init [--provider=auto|gemini|claude|openai|deepseek|ollama] [--theme=standard|naval|local] [--allow-tailwind] [--force]` — Deploys `.agents/`, `scripts/`, `config/models.config.json`, `config/providers.json`, `.mcp/mcp-servers.config.json`, AI instruction bridges, and arms `git config core.hooksPath .agents/git-hooks`.
+- `stng init [--provider=auto|gemini|claude|openai|deepseek|ollama] [--theme=standard|naval|local] [--profile=...] [--adapters=auto|claude|gemini|cursor|all] [--mobile] [--allow-tailwind] [--force]` — Deploys `.agents/`, `.agents/policy.json`, `scripts/`, `config/`, `.mcp/`, AI instruction bridges, native provider adapters, and arms `git config core.hooksPath .agents/git-hooks`.
+- `stng hook --event=<sessionStart|preToolUse|postToolUse|preSkillInvocation> [--adapter=auto|claude|gemini|cursor|antigravity|generic]` — Executes the unified hook dispatcher reading JSON on `stdin`.
+- `stng adapters [install --target=claude|gemini|cursor|all | status]` — Installs or inspects native hook bindings in `.claude/settings.json`, `.gemini/settings.json`, and `.cursor/hooks.json`.
+- `stng cascade [--staged|--base=<ref>|--json|--turbo-filters]` — Computes direct and transitive monorepo package impact.
 - `stng theme` — Displays active theme mode, resolved config source, Deck zones (`Bridge`, `Lower Deck`, `Sim`), and full role mappings.
 - `stng guard` (alias: `shield`) — Runs `.agents/hooks/pre-tool-shell-guard.js --test`.
 - `stng policy` (alias: `health`) — Runs `.agents/hooks/post-edit-policy-check.js --test`.
+- `stng legal [--audit [dir]]` (alias: `compliance`) — Runs post-edit legal compliance self-test or project audit.
+- `stng app-store [--audit [dir]] [--init-readiness]` (aliases: `appstore`, `store-check`) — Runs mobile App Store & Google Play compliance checks.
+- `stng style [--staged|--audit [dir]]` (alias: `style-check`) — Runs UI/UX Strict Styling & Anti-AI-Slop checks.
+- `stng commit-check [--message "..."]` (alias: `commit`) — Validates Conventional Commits.
 - `stng scan-skill <path>` — Scans a skill directory or `SKILL.md` for prompt injection overrides, credential harvesting, and C2 exfiltration.
-- `stng cve-check` — Verifies host Node.js version against embedded CVE baselines (including Node 24 LTS & v18 EOL advisories).
+- `stng cve-check` — Verifies host Node.js version against embedded CVE baselines (flexible for patched existing projects; latest stable LTS on greenfield).
 - `stng circuit:reset` — Resets `.agents/.circuit_state.json`.
-- `stng audit-stats` (alias: `log`, `log --stats`) — Prints `.agents/audit_log.json` summary including Cold Review `PASS` / `ABORT` telemetry.
+- `stng audit-stats [--since=7d] [--json] [--by-rule] [--by-adapter] [--export=md|csv]` (alias: `log`, `log --stats`) — Prints `.agents/audit_log.jsonl` / `audit_log.json` telemetry.
+- `stng audit-fp <eventId> [--note "..."]` — Marks an audit event as false positive.
 - `stng advise [--yes]` — Evaluates repository lifecycle stage (`greenfield`, `construction`, `maintenance`) and writes `.agents/project-profile.json`.
 - `stng update [--check] [--yes]` — Evaluates upstream updates inside a quarantined Quadruple Security Gate before applying.
+- `stng auto-update [--check] [--force]` — Checks and applies session-start governance updates safely.
 - `stng demo` — Runs `examples/quickstart-demo.js`.
 - `stng test` — Runs `node --test` inside the active Simulation Sandbox (`Sim Deck`).
 

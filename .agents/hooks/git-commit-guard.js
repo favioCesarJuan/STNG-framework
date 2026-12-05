@@ -13,7 +13,10 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { getHookLabel } from './theme-loader.js';
+import { classifyTool } from './runtime/event-schema.js';
+import { readHookStdin, parseProviderPayload, emitProviderResponse } from './runtime/adapters.js';
 
 const commitLabel = () => getHookLabel('commit');
 const simLabel = () => getHookLabel('sim');
@@ -145,12 +148,13 @@ function buildValidationResult(state) {
 
 /**
  * Evaluates shell tool invocations containing `git commit -m`.
- * @param {{ tool?: string, args?: Record<string, any> }} [payload]
+ * @param {{ tool?: string, tool_name?: string, tool_input?: Record<string, any>, args?: Record<string, any> }} [payload]
  * @param {{ rigidity?: string }} [options]
  */
 export function evaluateCommitShellCommand(payload = {}, options = {}) {
-  if (!SHELL_TOOLS.has(payload.tool || '')) return { allowed: true };
-  const cmd = String(payload.args?.CommandLine || payload.args?.command || payload.args?.cmd || '');
+  const tool = String(payload.tool || payload.tool_name || '');
+  if (classifyTool(tool) !== 'shell') return { allowed: true };
+  const cmd = String(payload.args?.CommandLine || payload.args?.command || payload.args?.cmd || payload.tool_input?.command || '');
   if (!/\bgit\s+commit\b/.test(cmd)) return { allowed: true };
 
   /** @type {string[]} */
@@ -260,7 +264,7 @@ function runSelfTest() {
   }
 }
 
-function handleCliExecution() {
+async function handleCliExecution() {
   if (process.argv.includes('--test')) {
     runSelfTest();
     return;
@@ -286,20 +290,11 @@ function handleCliExecution() {
     return;
   }
 
-  let inputData = '';
-  process.stdin.setEncoding('utf-8');
-  process.stdin.on('data', chunk => { inputData += chunk; });
-  process.stdin.on('end', () => {
+  const inputData = await readHookStdin(250);
+  let rawObj = {};
+  if (inputData.trim()) {
     try {
-      const payload = inputData.trim() ? JSON.parse(inputData) : {};
-      const res = evaluateCommitShellCommand(payload);
-      if (!res.allowed) {
-        console.error(res.reason);
-        console.log(JSON.stringify({ continue: false, reason: res.reason }));
-        process.exit(1);
-      }
-      console.log(JSON.stringify(res.warning ? { continue: true, warning: res.warning } : { continue: true }));
-      process.exit(0);
+      rawObj = JSON.parse(inputData);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const reason = `${commitLabel()}: Invalid hook payload JSON (fail-closed): ${message}`;
@@ -307,9 +302,18 @@ function handleCliExecution() {
       console.log(JSON.stringify({ continue: false, reason }));
       process.exit(1);
     }
-  });
+  }
+  const event = parseProviderPayload(rawObj, { eventType: 'preToolUse' });
+  const res = evaluateCommitShellCommand(rawObj);
+  emitProviderResponse({
+    decision: res.allowed ? (res.warning ? 'warn' : 'allow') : 'block',
+    hookName: 'git-commit-guard',
+    ruleId: res.allowed ? undefined : 'CONVENTIONAL_COMMIT_INVALID',
+    reason: res.reason,
+    warnings: res.warning ? [res.warning] : []
+  }, event);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   handleCliExecution();
 }

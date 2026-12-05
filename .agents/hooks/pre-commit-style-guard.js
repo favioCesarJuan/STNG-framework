@@ -15,7 +15,16 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { getHookLabel } from './theme-loader.js';
+import {
+  loadPolicyConfig,
+  resolveRuleSeverity,
+  matchGlob,
+  parseInlineSuppressions,
+  findMatchingSuppression
+} from './runtime/policy-loader.js';
+import { readHookStdin, parseProviderPayload, emitProviderResponse } from './runtime/adapters.js';
 
 const styleLabel = () => getHookLabel('policy');
 
@@ -41,8 +50,23 @@ const IGNORE_SCAN_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.nex
  * @property {string} ruleId
  * @property {string} signal
  * @property {string} message
+ * @property {string} [severity]
  * @property {number} [line]
  */
+
+const SUBJECTIVE_SLOP_RULES = new Set(['SLOP-02', 'SLOP-07', 'SLOP-08', 'SLOP-13', 'SLOP-16']);
+
+/**
+ * Strips block/line/HTML comments while preserving newlines so line numbers stay accurate.
+ * @param {string} raw
+ * @returns {string}
+ */
+function stripStyleComments(raw = '') {
+  return String(raw || '')
+    .replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '))
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+    .replace(/(^|\s)\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+}
 
 /** @param {string} filePath @returns {any | null} */
 function readJsonSafe(filePath) {
@@ -121,7 +145,7 @@ function lineAt(content, index) {
  * Checks a single style/UI file against Strict Styling Governance and the 20 Anti-AI-Slop signals.
  * @param {string} filePath
  * @param {string} content
- * @param {{ allowTailwind?: boolean }} [options]
+ * @param {{ allowTailwind?: boolean, rootDir?: string, rigidity?: string, strictStyleSlop?: boolean }} [options]
  * @returns {{ passed: boolean, findings: StyleFinding[] }}
  */
 export function checkStyleFile(filePath, content, options = {}) {
@@ -130,6 +154,17 @@ export function checkStyleFile(filePath, content, options = {}) {
     return { passed: true, findings: [] };
   }
 
+  const policy = loadPolicyConfig(options.rootDir || process.cwd());
+  if (matchGlob(normalized, policy.ignorePaths)) {
+    return { passed: true, findings: [] };
+  }
+
+  const rigidity = String(options.rigidity || policy.rigidity || process.env.SHIELD_RIGIDITY || 'standard').toLowerCase();
+  const strictStyleSlop = Boolean(options.strictStyleSlop ?? policy.strictStyleSlop);
+  const allowTailwind = options.allowTailwind ?? (policy.rules['STYLE-TAILWIND'] === 'off' || policy.rules.NO_TAILWIND_IMPORT === 'off' || process.env.ALLOW_TAILWIND === 'true');
+  const scannable = stripStyleComments(content);
+  const suppressions = parseInlineSuppressions(content);
+
   /** @type {StyleFinding[]} */
   const findings = [];
   const isCss = CSS_ONLY_EXT_RE.test(normalized);
@@ -137,14 +172,20 @@ export function checkStyleFile(filePath, content, options = {}) {
 
   /** @param {string} ruleId @param {string} signal @param {RegExp} regex @param {string} message */
   const pushMatch = (ruleId, signal, regex, message) => {
-    const match = regex.exec(content);
-    if (match) {
-      findings.push({ ruleId, signal, message, line: lineAt(content, match.index) });
-    }
+    const match = regex.exec(scannable);
+    if (!match) return;
+    if (ruleId === 'SLOP-01' && /aria-label=["'][^"']*(?:next|prev|page|siguiente|anterior)/i.test(match[0])) return;
+    if (ruleId === 'SLOP-13' && /<blockquote\b/i.test(scannable.slice(Math.max(0, match.index - 60), match.index))) return;
+    const line = lineAt(scannable, match.index);
+    if (findMatchingSuppression(ruleId, line, suppressions)) return;
+    const baseSev = SUBJECTIVE_SLOP_RULES.has(ruleId) && !strictStyleSlop ? 'WARNING' : 'ERROR';
+    const effSev = resolveRuleSeverity(ruleId, baseSev, { ...policy, rigidity });
+    if (!effSev) return;
+    findings.push({ ruleId, signal, message, severity: effSev, line });
   };
 
   // Conditional Tailwind / NativeWind check
-  if (!options.allowTailwind) {
+  if (!allowTailwind) {
     pushMatch(
       'STYLE-TAILWIND',
       'Governance',
@@ -219,13 +260,18 @@ export function checkStyleFile(filePath, content, options = {}) {
 
   // Signal 07: Card-itis (excessive .card containers)
   if (isMarkup) {
-    const cardMatches = content.match(/\bclass(?:Name)?=["'][^"']*\bcard\b[^"']*["']/gi) || [];
-    if (cardMatches.length >= 6) {
-      findings.push({
-        ruleId: 'SLOP-07',
-        signal: 'Everything wrapped in cards',
-        message: `Detected ${cardMatches.length} .card containers in one view; avoid wrapping everything in cards.`
-      });
+    const cardMatches = scannable.match(/\bclass(?:Name)?=["'][^"']*\bcard\b[^"']*["']/gi) || [];
+    if (cardMatches.length >= 6 && !findMatchingSuppression('SLOP-07', undefined, suppressions)) {
+      const baseSev = !strictStyleSlop ? 'WARNING' : 'ERROR';
+      const effSev = resolveRuleSeverity('SLOP-07', baseSev, { ...policy, rigidity });
+      if (effSev) {
+        findings.push({
+          ruleId: 'SLOP-07',
+          signal: 'Everything wrapped in cards',
+          severity: effSev,
+          message: `Detected ${cardMatches.length} .card containers in one view; avoid wrapping everything in cards.`
+        });
+      }
     }
   }
 
@@ -494,34 +540,41 @@ function auditFiles(files, rootDir) {
   }
 
   const allowTailwind = isTailwindAllowed(rootDir);
-  let violations = 0;
+  let blockingViolations = 0;
+  let warningViolations = 0;
 
   for (const file of files) {
     if (!STYLE_UI_EXT_RE.test(file) || !fs.existsSync(file)) continue;
     const content = fs.readFileSync(file, 'utf-8');
-    const res = checkStyleFile(file, content, { allowTailwind });
+    const res = checkStyleFile(file, content, { allowTailwind, rootDir });
     if (!res.passed) {
       for (const f of res.findings) {
-        violations++;
         const rel = path.relative(rootDir, file) || file;
         const loc = f.line ? `:${f.line}` : '';
-        console.error(`${styleLabel()} [${f.ruleId}] ${rel}${loc} (${f.signal}): ${f.message}`);
+        const sev = f.severity || 'ERROR';
+        if (sev === 'WARNING') {
+          warningViolations++;
+          console.warn(`${styleLabel()} [WARN:${f.ruleId}] ${rel}${loc} (${f.signal}): ${f.message}`);
+        } else {
+          blockingViolations++;
+          console.error(`${styleLabel()} [${f.ruleId}] ${rel}${loc} (${f.signal}): ${f.message}`);
+        }
       }
     }
   }
 
-  if (violations > 0) {
-    console.error(`${styleLabel()} Blocked: ${violations} style / Anti-AI-Slop violation(s) found (zero exceptions).`);
+  if (blockingViolations > 0) {
+    console.error(`${styleLabel()} Blocked: ${blockingViolations} blocking style / Anti-AI-Slop violation(s) found (${warningViolations} warning(s)).`);
     return 1;
   }
 
   if (files.some((f) => STYLE_UI_EXT_RE.test(f))) {
-    console.log(`${styleLabel()} Style & Anti-AI-Slop check PASSED.`);
+    console.log(`${styleLabel()} Style & Anti-AI-Slop check PASSED${warningViolations > 0 ? ` (${warningViolations} warning(s))` : ''}.`);
   }
   return 0;
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const rootDir = process.cwd();
 
@@ -559,22 +612,35 @@ function main() {
   }
 
   // preToolUse hook stdin mode
+  const raw = (await readHookStdin(250)).trim();
+  if (!raw) process.exit(0);
+  let payload = {};
   try {
-    const raw = fs.readFileSync(0, 'utf-8').trim();
-    if (!raw) process.exit(0);
-    const payload = JSON.parse(raw);
-    const cmd = String(payload?.tool_input?.command || payload?.command || '');
-    if (/\bgit\s+commit\b/.test(cmd) && hasUiSurface(rootDir)) {
-      const staged = getStagedUiFiles(rootDir);
-      process.exit(auditFiles(staged, rootDir));
-    }
-  } catch {
-    /* ignore non-JSON stdin */
+    payload = JSON.parse(raw);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const reason = `${styleLabel()}: Invalid hook payload JSON (fail-closed): ${message}`;
+    console.error(reason);
+    console.log(JSON.stringify({ continue: false, reason }));
+    process.exit(1);
   }
-  process.exit(0);
+  const event = parseProviderPayload(payload, { eventType: 'preToolUse' });
+  const cmd = event.command || '';
+  if (/\bgit\s+commit\b/.test(cmd) && hasUiSurface(event.cwd)) {
+    const staged = getStagedUiFiles(event.cwd);
+    const code = auditFiles(staged, event.cwd);
+    emitProviderResponse({
+      decision: code === 0 ? 'allow' : 'block',
+      hookName: 'pre-commit-style-guard',
+      ruleId: code === 0 ? undefined : 'STYLE_PRE_COMMIT_VIOLATION',
+      reason: code === 0 ? undefined : `${styleLabel()}: Staged UI/style files failed Anti-AI-Slop / Strict Styling check.`
+    }, event);
+    return;
+  }
+  emitProviderResponse({ decision: 'allow', hookName: 'pre-commit-style-guard' }, event);
 }
 
-const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isEntrypoint) {
   main();
 }

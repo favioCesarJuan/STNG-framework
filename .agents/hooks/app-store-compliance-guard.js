@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { getHookLabel } from './theme-loader.js';
 import { verifySkillIntegrity } from './skill-security-scanner.js';
+import { readHookStdin, parseProviderPayload, emitProviderResponse } from './runtime/adapters.js';
 
 const storeLabel = () => getHookLabel('appstore');
 const simLabel = () => getHookLabel('sim');
@@ -68,13 +70,57 @@ function readAgentEnv(root) {
   return out;
 }
 
-/** @param {string} ruleId @param {string} targetRel @param {string} file @param {string} [customMsg] @returns {import('../../types/index.d.ts').AppStoreFinding} */
+/**
+ * @typedef {Object} MobileAppTarget
+ * @property {string} relPath
+ * @property {string} absPath
+ * @property {string} framework
+ * @property {Array<'ios'|'android'>} platforms
+ * @property {boolean} hasNativeIos
+ * @property {boolean} hasNativeAndroid
+ * @property {boolean} hasExpoConfig
+ *
+ * @typedef {Object} AppStoreFinding
+ * @property {string} ruleId
+ * @property {string} platform
+ * @property {string} guideline
+ * @property {string} severity
+ * @property {string} target
+ * @property {string} file
+ * @property {string} message
+ * @property {string} fix
+ *
+ * @typedef {Object} UpstreamPlaybookInfo
+ * @property {boolean} installed
+ * @property {string|null} rootDir
+ * @property {string|null} guardPath
+ * @property {string|null} version
+ * @property {string} license
+ *
+ * @typedef {Object} AppStoreAuditReport
+ * @property {string} targetDir
+ * @property {boolean} mobileSurfaceDetected
+ * @property {MobileAppTarget[]} targets
+ * @property {string[]} desktopMacosTargets
+ * @property {boolean} ok
+ * @property {number} criticalCount
+ * @property {number} highCount
+ * @property {number} warningCount
+ * @property {AppStoreFinding[]} issues
+ * @property {string[]} passed
+ * @property {string[]} warnings
+ * @property {string[]} failures
+ * @property {UpstreamPlaybookInfo} upstreamPlaybook
+ * @property {Array<{ target: string, status: number, critical: number, high: number, medium: number, verdictLine: string }>} deepResults
+ */
+
+/** @param {string} ruleId @param {string} targetRel @param {string} file @param {string} [customMsg] @returns {AppStoreFinding} */
 function makeFinding(ruleId, targetRel, file, customMsg) {
   const rule = APP_STORE_RULES.find(r => r.id === ruleId) || APP_STORE_RULES[0];
   return { ruleId: rule.id, platform: rule.platform, guideline: rule.guideline, severity: rule.severity, target: targetRel, file, message: customMsg || rule.message, fix: rule.fix };
 }
 
-/** @param {string} dir @param {string} relPath @returns {import('../../types/index.d.ts').MobileAppTarget | null} */
+/** @param {string} dir @param {string} relPath @returns {MobileAppTarget | null} */
 function inspectMobileDirectory(dir, relPath) {
   const pkg = readJsonSafe(path.join(dir, 'package.json'));
   const deps = { ...(pkg?.dependencies || {}), ...(pkg?.devDependencies || {}) };
@@ -97,11 +143,11 @@ function inspectMobileDirectory(dir, relPath) {
   return { relPath, absPath: dir, framework, platforms, hasNativeIos, hasNativeAndroid, hasExpoConfig: hasExpoCfg };
 }
 
-/** @param {string} [rootDir] @returns {import('../../types/index.d.ts').MobileAppTarget[]} */
+/** @param {string} [rootDir] @returns {MobileAppTarget[]} */
 export function detectMobileAppTargets(rootDir = process.cwd()) {
   const root = path.resolve(rootDir);
   if (!fs.existsSync(root)) return [];
-  /** @type {import('../../types/index.d.ts').MobileAppTarget[]} */
+  /** @type {MobileAppTarget[]} */
   const targets = [];
   for (const parent of ['apps', 'packages']) {
     const pDir = path.join(root, parent);
@@ -146,7 +192,7 @@ export function hasMobileAppSurface(rootDir = process.cwd()) {
   return detectMobileAppTargets(root).length > 0;
 }
 
-/** @param {string} [rootDir] @returns {import('../../types/index.d.ts').UpstreamPlaybookInfo} */
+/** @param {string} [rootDir] @returns {UpstreamPlaybookInfo} */
 export function resolveUpstreamPlaybook(rootDir = process.cwd()) {
   const root = path.resolve(rootDir);
   const home = os.homedir();
@@ -165,7 +211,7 @@ export function resolveUpstreamPlaybook(rootDir = process.cwd()) {
   return { installed: false, rootDir: null, guardPath: null, version: null, license: 'LicenseRef-OpenRoots-ORA-2.3' };
 }
 
-/** @param {string} targetDir @param {import('../../types/index.d.ts').UpstreamPlaybookInfo} [playbook] */
+/** @param {string} targetDir @param {UpstreamPlaybookInfo} [playbook] */
 export function runUpstreamPlaybookGuard(targetDir, playbook) {
   const pb = playbook || resolveUpstreamPlaybook(targetDir);
   if (!pb.installed || !pb.guardPath) return { ran: false, status: -1, critical: 0, high: 0, medium: 0, verdictLine: 'Playbook not installed', rulePackLine: '' };
@@ -200,9 +246,9 @@ function collectMobileArtifacts(targetDir) {
   return res;
 }
 
-/** @param {import('../../types/index.d.ts').MobileAppTarget} target @returns {import('../../types/index.d.ts').AppStoreFinding[]} */
+/** @param {MobileAppTarget} target @returns {AppStoreFinding[]} */
 function auditSingleMobileTarget(target) {
-  /** @type {import('../../types/index.d.ts').AppStoreFinding[]} */
+  /** @type {AppStoreFinding[]} */
   const findings = [];
   const pkg = readJsonSafe(path.join(target.absPath, 'package.json'));
   const allDeps = { ...(pkg?.dependencies || {}), ...(pkg?.devDependencies || {}) };
@@ -267,13 +313,13 @@ function auditSingleMobileTarget(target) {
   return findings;
 }
 
-/** @param {string} [rootDir] @param {{ deep?: boolean }} [options] @returns {import('../../types/index.d.ts').AppStoreAuditReport} */
+/** @param {string} [rootDir] @param {{ deep?: boolean }} [options] @returns {AppStoreAuditReport} */
 export function auditAppStoreCompliance(rootDir = process.cwd(), options = {}) {
   const root = path.resolve(rootDir);
   const targets = detectMobileAppTargets(root);
   const desktopMacosTargets = detectDesktopMacosTargets(root);
   const upstreamPlaybook = resolveUpstreamPlaybook(root);
-  /** @type {import('../../types/index.d.ts').AppStoreFinding[]} */
+  /** @type {AppStoreFinding[]} */
   const issues = [];
   /** @type {Array<{ target: string, status: number, critical: number, high: number, medium: number, verdictLine: string }>} */
   const deepResults = [];
@@ -374,15 +420,33 @@ async function runCli() {
   }
   if (args.includes('--init-readiness')) { console.log(JSON.stringify(initReadinessTemplate(args.find(a => !a.startsWith('-')) || process.cwd(), { force: args.includes('--force') }), null, 2)); process.exit(0); }
   if (!args.includes('--audit') && !process.stdin.isTTY) {
-    try {
-      const raw = fs.readFileSync(0, 'utf-8').trim();
-      const verdict = raw.startsWith('{') ? evaluateAppStoreSubmitCommand(JSON.parse(raw)) : { allowed: true };
-      if (!verdict.allowed) { console.error(verdict.reason); process.exit(2); }
-    } catch { /* fallback: invalid stdin JSON treated as non-blocking */ }
+    const raw = (await readHookStdin(250)).trim();
+    if (raw) {
+      let parsed = {};
+      try {
+        parsed = JSON.parse(raw);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const reason = `${storeLabel()}: Invalid hook payload JSON (fail-closed): ${message}`;
+        console.error(reason);
+        console.log(JSON.stringify({ continue: false, reason }));
+        process.exit(1);
+      }
+      const event = parseProviderPayload(parsed, { eventType: 'preToolUse' });
+      const verdict = evaluateAppStoreSubmitCommand(parsed, { rootDir: event.cwd });
+      emitProviderResponse({
+        decision: verdict.allowed ? (verdict.warning ? 'warn' : 'allow') : 'block',
+        hookName: 'app-store-compliance-guard',
+        ruleId: verdict.allowed ? undefined : 'APPSTORE_SUBMIT_BLOCKED',
+        reason: verdict.reason,
+        warnings: verdict.warning ? [verdict.warning] : [],
+        findings: verdict.findings
+      }, event);
+    }
     process.exit(0);
   }
   const rep = auditAppStoreCompliance(args.find(a => !a.startsWith('-')) || process.cwd(), { deep: args.includes('--deep') });
   console.log(JSON.stringify(rep, null, 2));
   process.exit(!rep.ok && !args.includes('--no-exit') ? 1 : 0);
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) runCli();
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) runCli();

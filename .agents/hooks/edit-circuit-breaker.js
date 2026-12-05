@@ -11,10 +11,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { getHookLabel } from './theme-loader.js';
+import { classifyTool, extractFilePaths } from './runtime/event-schema.js';
+import { readHookStdin, parseProviderPayload, emitProviderResponse } from './runtime/adapters.js';
+import { loadPolicyConfig } from './runtime/policy-loader.js';
 
-const WINDOW_MS = 10 * 60 * 1000; // 10 minutes window
-const MAX_CHURN_THRESHOLD = 5;    // Maximum edits allowed per file within window
+const WINDOW_MS = 10 * 60 * 1000;
+const MAX_CHURN_THRESHOLD = 5;
 
 const guardLabel = () => getHookLabel('circuit');
 const simLabel = () => getHookLabel('sim');
@@ -25,7 +29,13 @@ export function getStateFilePath(rootDir = process.cwd()) {
 
 /**
  * @typedef {{ targets: Record<string, number[]> }} CircuitState
- * @typedef {{ tool?: string, args?: { TargetFile?: string, target_file?: string, file?: string, path?: string } }} CircuitPayload
+ * @typedef {{
+ *   tool?: string,
+ *   tool_name?: string,
+ *   tool_input?: Record<string, any>,
+ *   cwd?: string,
+ *   args?: { TargetFile?: string, target_file?: string, file?: string, path?: string, file_path?: string }
+ * }} CircuitPayload
  * @typedef {{ rootDir?: string, maxThreshold?: number, windowMs?: number }} CircuitOptions
  */
 
@@ -36,7 +46,7 @@ export function loadState(rootDir = process.cwd()) {
     if (fs.existsSync(filePath)) {
       return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
     }
-  } catch {}
+  } catch { /* fallback: unreadable or corrupted circuit state resets cleanly */ }
   return { targets: {} };
 }
 
@@ -55,7 +65,7 @@ export function resetCircuit(rootDir = process.cwd()) {
   if (fs.existsSync(filePath)) {
     try {
       fs.unlinkSync(filePath);
-    } catch {}
+    } catch { /* ignore missing or locked state file */ }
   }
 }
 
@@ -63,59 +73,59 @@ export function resetCircuit(rootDir = process.cwd()) {
  * Evaluates whether an edit operation trips the circuit breaker.
  * @param {CircuitPayload} [payload]
  * @param {CircuitOptions} [options]
- * @returns {{ allowed: boolean, reason?: string, count: number }}
+ * @returns {{ allowed: boolean, reason?: string, count: number, ruleId?: string }}
  */
 export function evaluateCircuit(payload = {}, options = {}) {
-  const { tool = '', args = {} } = payload;
-  const rootDir = options.rootDir || process.cwd();
-  const maxThreshold = options.maxThreshold || MAX_CHURN_THRESHOLD;
-  const windowMs = options.windowMs || WINDOW_MS;
+  const tool = payload.tool || payload.tool_name || '';
+  const category = classifyTool(tool);
+  const rootDir = options.rootDir || payload.cwd || process.cwd();
+  const policy = loadPolicyConfig(rootDir);
+  const maxThreshold = options.maxThreshold || policy.thresholds.circuitMaxEdits || MAX_CHURN_THRESHOLD;
+  const windowMs = options.windowMs || policy.thresholds.circuitWindowMs || WINDOW_MS;
 
-  const isEditTool =
-    tool === 'write_to_file' ||
-    tool === 'replace_file_content' ||
-    tool === 'multi_replace_file_content' ||
-    tool === 'edit_file';
-
-  if (!isEditTool) {
+  if (category !== 'file_write' && category !== 'file_edit') {
     return { allowed: true, count: 0 };
   }
 
-  const targetFile = args.TargetFile || args.target_file || args.file || args.path;
-  if (!targetFile) {
+  const rawArgs = payload.args || payload.tool_input || {};
+  const targetFiles = extractFilePaths(rawArgs);
+  if (targetFiles.length === 0) {
     return { allowed: true, count: 0 };
   }
 
-  const normalized = path.resolve(rootDir, targetFile);
   const now = Date.now();
   const state = loadState(rootDir);
-
   if (!state.targets) state.targets = {};
-  if (!Array.isArray(state.targets[normalized])) {
-    state.targets[normalized] = [];
-  }
 
-  const activeTimestamps = state.targets[normalized].filter(t => (now - t) < windowMs);
-  activeTimestamps.push(now);
-  state.targets[normalized] = activeTimestamps;
+  let maxCount = 0;
+  for (const targetFile of targetFiles) {
+    const normalized = path.resolve(rootDir, targetFile);
+    if (!Array.isArray(state.targets[normalized])) {
+      state.targets[normalized] = [];
+    }
+
+    const activeTimestamps = state.targets[normalized].filter(t => (now - t) < windowMs);
+    activeTimestamps.push(now);
+    state.targets[normalized] = activeTimestamps;
+    if (activeTimestamps.length > maxCount) maxCount = activeTimestamps.length;
+
+    if (activeTimestamps.length > maxThreshold) {
+      saveState(state, rootDir);
+      const relTarget = path.relative(rootDir, normalized);
+      return {
+        allowed: false,
+        count: activeTimestamps.length,
+        ruleId: 'CIRCUIT_BREAKER_TRIPPED',
+        reason: `${guardLabel()}: Excessive modification churn detected for '${relTarget}' (${activeTimestamps.length} edits in under ${Math.round(windowMs / 60000)}m). Execution halted to prevent token runaway.`
+      };
+    }
+  }
 
   saveState(state, rootDir);
-
-  const count = activeTimestamps.length;
-
-  if (count > maxThreshold) {
-    const relTarget = path.relative(rootDir, normalized);
-    return {
-      allowed: false,
-      count,
-      reason: `${guardLabel()}: Excessive modification churn detected for '${relTarget}' (${count} edits in under ${Math.round(windowMs / 60000)}m). Execution halted to prevent token runaway.`
-    };
-  }
-
-  return { allowed: true, count };
+  return { allowed: true, count: maxCount };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+async function runCli() {
   if (process.argv.includes('--reset')) {
     resetCircuit();
     console.log(`${guardLabel()}: State reset successfully. Counters cleared.`);
@@ -149,5 +159,33 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
     } finally {
       fs.rmSync(testDir, { recursive: true, force: true });
     }
+    return;
   }
+
+  const inputData = await readHookStdin(250);
+  if (!inputData.trim()) process.exit(0);
+
+  let rawObj = {};
+  try {
+    rawObj = JSON.parse(inputData);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const reason = `${guardLabel()}: Invalid hook payload JSON (fail-closed): ${message}`;
+    console.error(reason);
+    console.log(JSON.stringify({ continue: false, reason }));
+    process.exit(1);
+  }
+
+  const event = parseProviderPayload(rawObj, { eventType: 'preToolUse' });
+  const verdict = evaluateCircuit(rawObj, { rootDir: event.cwd });
+  emitProviderResponse({
+    decision: verdict.allowed ? 'allow' : 'block',
+    hookName: 'edit-circuit-breaker',
+    ruleId: verdict.ruleId,
+    reason: verdict.reason
+  }, event);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  runCli();
 }

@@ -72,5 +72,10 @@ if [ -x "$FRAMEWORK_ROOT/node_modules/.bin/tsc" ] && [ -f "$FRAMEWORK_ROOT/tscon
   "$FRAMEWORK_ROOT/node_modules/.bin/tsc" --noEmit -p "$FRAMEWORK_ROOT/tsconfig.json"
 fi
 
+if [ -f "$FRAMEWORK_ROOT/scripts/verify-docs.js" ]; then
+  echo "[DOCS VERIFY]: Verifying documentation, CLI, and API parity..."
+  node "$FRAMEWORK_ROOT/scripts/verify-docs.js"
+fi
+
 echo "[OK]: All pre-commit validation checks PASSED."
 exit 0

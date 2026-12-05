@@ -31,8 +31,13 @@ import {
   mergeHooksJson,
   MOBILE_ONLY_HOOKS,
   MOBILE_ONLY_RULES,
-  MOBILE_ONLY_SKILLS
+  MOBILE_ONLY_SKILLS,
+  UI_ONLY_HOOKS
 } from '../.agents/hooks/session-auto-update.js';
+import { hasUiSurface } from '../.agents/hooks/pre-commit-style-guard.js';
+import { readAuditEntries, markFalsePositive } from '../.agents/hooks/audit-log-writer.js';
+import { installProviderAdapters, getAdapterStatus } from '../.agents/hooks/runtime/adapter-config-generator.js';
+import { LATEST_STABLE_LTS } from '../.agents/hooks/runtime/node-cve-baseline.js';
 
 const CYAN = '\x1b[36m';
 const GREEN = '\x1b[32m';
@@ -41,7 +46,7 @@ const RED = '\x1b[31m';
 const BOLD = '\x1b[1m';
 const NC = '\x1b[0m';
 
-const CLI_DIR = path.resolve(new URL('.', import.meta.url).pathname, '..');
+const CLI_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TARGET_DIR = process.cwd();
 
 const args = process.argv.slice(2);
@@ -81,17 +86,22 @@ function printHeader() {
 
 function printUsage() {
   console.log(`\n${BOLD}Usage:${NC}`);
-  console.log(`  stng init [options]       Deploy deterministic hooks, rules, and bridges`);
+  console.log(`  stng init [options]       Deploy deterministic hooks, rules, policy, and adapters`);
+  console.log(`  stng hook [options]       Run unified hook dispatcher (--event=preToolUse|postToolUse|sessionStart --adapter=auto)`);
+  console.log(`  stng adapters [cmd]       Manage provider adapter bindings (install --target=claude|gemini|cursor|all | status)`);
+  console.log(`  stng cascade [args]       Compute monorepo workspace cascade impact (--staged|--base=<ref>|--json)`);
   console.log(`  stng guard                Run pre-tool shell & path guard self-test (alias: shield)`);
   console.log(`  stng policy               Run post-edit policy check self-test (alias: health)`);
   console.log(`  stng legal [args]         Run legal compliance self-test or --audit [dir] (alias: compliance)`);
   console.log(`  stng app-store [args]     Run mobile store compliance audit/readiness/bridge (aliases: appstore, store-check)`);
+  console.log(`  stng style [args]         Run pre-commit UI/UX style & Anti-AI-Slop guard (alias: style-check)`);
   console.log(`  stng commit-check [args]  Run Conventional Commits self-test or --message "..." (alias: commit)`);
   console.log(`  stng theme                Show active theme mode, zones (Bridge/Lower Deck/Sim), and roles`);
   console.log(`  stng scan-skill <path>    Scan a skill directory or SKILL.md for injection/exfiltration`);
   console.log(`  stng cve-check            Verify host Node.js runtime against embedded CVE baselines`);
   console.log(`  stng circuit:reset        Reset edit circuit breaker counters`);
-  console.log(`  stng audit-stats          Display audit log telemetry (alias: log --stats)`);
+  console.log(`  stng audit-stats [opts]   Display audit telemetry (--since=7d --json --by-rule --by-adapter --export=md|csv)`);
+  console.log(`  stng audit-fp <id>        Mark an audit event ID as false positive (--note "...")`);
   console.log(`  stng advise               Lifecycle-aware interactive advisor`);
   console.log(`  stng update [--check]     Consulted, security-gated update from upstream`);
   console.log(`  stng auto-update [args]   Check for pending governance updates and auto-apply safely`);
@@ -100,6 +110,8 @@ function printUsage() {
   console.log(`\n${BOLD}Options for init:${NC}`);
   console.log(`  --provider=<name>         Pre-set primary AI (gemini, claude, openai, deepseek, ollama)`);
   console.log(`  --theme=<standard|naval|local>  Agent identity theme (default: standard)`);
+  console.log(`  --profile=<name>          Policy profile (minimal|node-backend|web-css-modules|web-tailwind|mobile-expo|strict-enterprise|polyglot)`);
+  console.log(`  --adapters=<targets>      Install native provider hooks (auto|claude|gemini|cursor|all)`);
   console.log(`  --mobile                  Force mobile App Store & Google Play guard/skill activation`);
   console.log(`  --allow-tailwind          Permit TailwindCSS in style governance`);
   console.log(`  --force                   Overwrite existing template configurations\n`);
@@ -165,12 +177,16 @@ export function runInit(options = {}) {
     console.log(`Deploying deterministic hooks, rules, and canonical skills...`);
     fs.cpSync(srcAgents, agentsDir, { recursive: true });
     const isMobile = Boolean(options.mobile || args.includes('--mobile') || hasMobileAppSurface(TARGET_DIR));
+    const hasUi = hasUiSurface(TARGET_DIR);
     if (!isMobile) {
       for (const h of MOBILE_ONLY_HOOKS) fs.rmSync(path.join(agentsDir, 'hooks', h), { force: true });
       for (const r of MOBILE_ONLY_RULES) fs.rmSync(path.join(agentsDir, 'rules', r), { force: true });
       for (const s of MOBILE_ONLY_SKILLS) fs.rmSync(path.join(agentsDir, 'skills', s), { recursive: true, force: true });
     }
-    mergeHooksJson(path.join(srcAgents, 'hooks.json'), path.join(agentsDir, 'hooks.json'), { targetDir: TARGET_DIR, isMobile });
+    if (!hasUi) {
+      for (const h of UI_ONLY_HOOKS) fs.rmSync(path.join(agentsDir, 'hooks', h), { force: true });
+    }
+    mergeHooksJson(path.join(srcAgents, 'hooks.json'), path.join(agentsDir, 'hooks.json'), { targetDir: TARGET_DIR, isMobile, hasUi });
   }
 
   const scriptsDir = path.join(TARGET_DIR, 'scripts');
@@ -242,7 +258,41 @@ export function runInit(options = {}) {
   }
   fs.appendFileSync(envFile, `\n${envLines.join('\n')}\n`, 'utf-8');
 
-  let cliVersion = '2.3.0';
+  const profileArg = args.find(a => a.startsWith('--profile='));
+  const isMobileSurface = Boolean(options.mobile || args.includes('--mobile') || hasMobileAppSurface(TARGET_DIR));
+  const hasUi = hasUiSurface(TARGET_DIR);
+  const inferredProfile = profileArg
+    ? profileArg.slice('--profile='.length)
+    : isMobileSurface
+      ? 'mobile-expo'
+      : (hasUi ? ((allowTailwind || env.hasTailwind) ? 'web-tailwind' : 'web-css-modules') : (env.hasPackageJson ? 'node-backend' : 'polyglot'));
+  const policyPath = path.join(agentsDir, 'policy.json');
+  if (!fs.existsSync(policyPath) || force) {
+    fs.writeFileSync(policyPath, JSON.stringify({
+      schemaVersion: 1,
+      profile: inferredProfile,
+      rigidity: 'standard',
+      workspaceBoundary: 'warn',
+      ignorePaths: ['**/dist/**', '**/build/**', '**/.next/**', '**/coverage/**'],
+      rules: (allowTailwind || env.hasTailwind) ? { NO_TAILWIND_IMPORT: 'off', 'STYLE-TAILWIND': 'off' } : {}
+    }, null, 2) + '\n', 'utf-8');
+    console.log(`Adaptive Policy initialized: profile=${BOLD}${inferredProfile}${NC} (.agents/policy.json)`);
+  }
+
+  const adaptersArg = args.find(a => a.startsWith('--adapters='));
+  const adapterTargets = adaptersArg
+    ? adaptersArg.slice('--adapters='.length).split(',').map(s => s.trim()).filter(Boolean)
+    : ['auto'];
+  const installedAdapters = installProviderAdapters(TARGET_DIR, adapterTargets);
+  for (const ad of installedAdapters) {
+    console.log(`   + Adapter wired: ${ad.target} (${path.relative(TARGET_DIR, ad.path)})`);
+  }
+
+  if (!env.hasPackageJson) {
+    console.log(`${CYAN}Greenfield Tip:${NC} For new projects, pin the latest stable Node.js LTS (${BOLD}${LATEST_STABLE_LTS.recommended}${NC}) and latest stable dependencies.`);
+  }
+
+  let cliVersion = '0.0.0';
   try {
     cliVersion = JSON.parse(fs.readFileSync(path.join(CLI_DIR, 'package.json'), 'utf-8')).version || cliVersion;
   } catch { /* fallback: default version */ }
@@ -293,40 +343,132 @@ export function runInit(options = {}) {
 }
 
 /**
+ * Parses a duration string like `7d`, `24h`, or `30d` into milliseconds.
+ * @param {string} [since]
+ * @returns {number | null}
+ */
+function parseSinceMs(since) {
+  if (!since) return null;
+  const m = String(since).trim().match(/^(\d+)([dhm])$/i);
+  if (!m) return null;
+  const val = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  if (unit === 'd') return val * 86400000;
+  if (unit === 'h') return val * 3600000;
+  return val * 60000;
+}
+
+/**
  * Displays aggregated audit log telemetry.
  * @param {string} [targetDir]
+ * @param {{ since?: string, json?: boolean, byRule?: boolean, byAdapter?: boolean, exportFormat?: string }} [options]
  * @returns {import('../types/index.d.ts').AuditLogStats | null}
  */
-export function displayLogStats(targetDir = process.cwd()) {
+export function displayLogStats(targetDir = process.cwd(), options = {}) {
   const logJsonPath = path.join(targetDir, '.agents/audit_log.json');
+  const logJsonlPath = path.join(targetDir, '.agents/audit_log.jsonl');
 
-  if (!fs.existsSync(logJsonPath)) {
-    console.log(`\n${YELLOW}No audit log ledger found at .agents/audit_log.json${NC}\n`);
-    return { total: 0, roleCounts: {}, securityBlocks: 0, policyWarnings: 0, coldReviewPasses: 0, coldReviewAborts: 0 };
+  if (!fs.existsSync(logJsonPath) && !fs.existsSync(logJsonlPath)) {
+    if (options.json) {
+      console.log(JSON.stringify({ total: 0, roleCounts: {}, ruleCounts: {}, adapterCounts: {}, securityBlocks: 0, policyWarnings: 0, overrides: 0, falsePositives: 0, falsePositiveRate: 0, coldReviewPasses: 0, coldReviewAborts: 0, churnHotspots: {}, latencyMs: { p50: 0, p95: 0, max: 0 } }, null, 2));
+    } else {
+      console.log(`\n${YELLOW}No audit log ledger found at .agents/audit_log.json${NC}\n`);
+    }
+    return { total: 0, roleCounts: {}, ruleCounts: {}, adapterCounts: {}, securityBlocks: 0, policyWarnings: 0, overrides: 0, falsePositives: 0, falsePositiveRate: 0, coldReviewPasses: 0, coldReviewAborts: 0, churnHotspots: {}, latencyMs: { p50: 0, p95: 0, max: 0 } };
   }
 
-  let entries = [];
-  try {
-    entries = JSON.parse(fs.readFileSync(logJsonPath, 'utf-8'));
-  } catch {
-    console.log(`\n${RED}Error parsing ${path.basename(logJsonPath)}${NC}\n`);
-    return null;
+  let entries = readAuditEntries(targetDir);
+  if (entries.length === 0 && fs.existsSync(logJsonPath)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(logJsonPath, 'utf-8'));
+      if (Array.isArray(raw)) entries = raw;
+    } catch {
+      console.log(`\n${RED}Error parsing ${path.basename(logJsonPath)}${NC}\n`);
+      return null;
+    }
+  }
+
+  const sinceMs = parseSinceMs(options.since);
+  if (sinceMs !== null) {
+    const cutoff = Date.now() - sinceMs;
+    entries = entries.filter((e) => (e.epochMs || 0) >= cutoff);
   }
 
   /** @type {Record<string, number>} */
   const roleCounts = {};
+  /** @type {Record<string, number>} */
+  const ruleCounts = {};
+  /** @type {Record<string, number>} */
+  const adapterCounts = {};
+  /** @type {Record<string, number>} */
+  const churnHotspots = {};
+  /** @type {number[]} */
+  const latencies = [];
   let policyWarnings = 0;
   let securityBlocks = 0;
+  let overrides = 0;
+  let falsePositives = 0;
   let coldReviewPasses = 0;
   let coldReviewAborts = 0;
 
   for (const entry of entries) {
-    const role = entry.from || entry.officer || entry.agent || 'Runtime';
+    const role = entry.from || 'Runtime';
     roleCounts[role] = (roleCounts[role] || 0) + 1;
+    if (entry.ruleId) ruleCounts[entry.ruleId] = (ruleCounts[entry.ruleId] || 0) + 1;
+    if (entry.adapter) adapterCounts[entry.adapter] = (adapterCounts[entry.adapter] || 0) + 1;
+    if (typeof entry.durationMs === 'number') latencies.push(entry.durationMs);
+    if (entry.override) overrides++;
+    if (entry.falsePositive) falsePositives++;
+    if (entry.ruleId === 'CIRCUIT_BREAKER_TRIPPED' && Array.isArray(entry.filesTouched)) {
+      for (const f of entry.filesTouched) churnHotspots[f] = (churnHotspots[f] || 0) + 1;
+    }
     if (entry.healthStatus && entry.healthStatus !== 'HEALTHY' && !String(entry.healthStatus).startsWith('HEALTHY')) policyWarnings++;
     if (entry.event === 'security_blocked' || entry.securityStatus === 'BLOCKED') securityBlocks++;
     if (entry.event === 'cold_review_pass') coldReviewPasses++;
     if (entry.event === 'cold_review_abort') coldReviewAborts++;
+  }
+
+  latencies.sort((a, b) => a - b);
+  const pct = (/** @type {number} */ p) => latencies.length === 0 ? 0 : latencies[Math.min(latencies.length - 1, Math.floor((latencies.length - 1) * p))];
+  const latencyMs = {
+    p50: pct(0.5),
+    p95: pct(0.95),
+    max: latencies.length > 0 ? latencies[latencies.length - 1] : 0
+  };
+  const falsePositiveRate = entries.length > 0 ? Math.round((falsePositives / entries.length) * 10000) / 10000 : 0;
+
+  const stats = {
+    total: entries.length,
+    roleCounts,
+    ruleCounts,
+    adapterCounts,
+    securityBlocks,
+    policyWarnings,
+    overrides,
+    falsePositives,
+    falsePositiveRate,
+    coldReviewPasses,
+    coldReviewAborts,
+    churnHotspots,
+    latencyMs
+  };
+
+  if (options.json) {
+    console.log(JSON.stringify(stats, null, 2));
+    return stats;
+  }
+
+  if (options.exportFormat === 'csv') {
+    console.log('id,timestamp,event,adapter,hookName,ruleId,decision,durationMs,override,falsePositive');
+    for (const e of entries) {
+      console.log([e.id, e.timestamp, e.event, e.adapter || '', e.hookName || '', e.ruleId || '', e.decision || '', e.durationMs ?? '', e.override || '', e.falsePositive ? 'true' : 'false'].join(','));
+    }
+    return stats;
+  }
+
+  if (options.exportFormat === 'md') {
+    console.log(`# STNG Governance Telemetry\n- Total: ${stats.total}\n- Blocks: ${securityBlocks}\n- Warnings: ${policyWarnings}\n- Overrides: ${overrides}\n- False Positives: ${falsePositives} (${(falsePositiveRate * 100).toFixed(1)}%)\n- Latency (ms): p50=${latencyMs.p50}, p95=${latencyMs.p95}, max=${latencyMs.max}`);
+    return stats;
   }
 
   console.log(`\n${CYAN}${BOLD}GOVERNANCE AUDIT LOG TELEMETRY${NC}`);
@@ -334,6 +476,11 @@ export function displayLogStats(targetDir = process.cwd()) {
   console.log(`Total Audit Entries Recorded:   ${BOLD}${entries.length}${NC}`);
   console.log(`Security Guardrail Blocks:      ${securityBlocks > 0 ? RED : GREEN}${securityBlocks}${NC}`);
   console.log(`Policy Health Warnings:         ${policyWarnings > 0 ? YELLOW : GREEN}${policyWarnings}${NC}`);
+  console.log(`Overrides / Suppressions:       ${overrides > 0 ? YELLOW : GREEN}${overrides}${NC}`);
+  console.log(`False Positives Marked:         ${falsePositives} (${(falsePositiveRate * 100).toFixed(1)}%)`);
+  if (latencies.length > 0) {
+    console.log(`Hook Latency (ms):              p50=${latencyMs.p50} | p95=${latencyMs.p95} | max=${latencyMs.max}`);
+  }
   if (coldReviewPasses + coldReviewAborts > 0) {
     console.log(`Zero-Context Cold Reviews:      ${GREEN}${coldReviewPasses} pass${NC} / ${coldReviewAborts > 0 ? YELLOW : GREEN}${coldReviewAborts} abort${NC}`);
   }
@@ -342,9 +489,23 @@ export function displayLogStats(targetDir = process.cwd()) {
     const bar = '█'.repeat(Math.min(count * 2, 28));
     console.log(`  ${role.padEnd(28)} ${CYAN}${bar}${NC} (${count})`);
   }
+  if (options.byRule || Object.keys(ruleCounts).length > 0) {
+    const topRules = Object.entries(ruleCounts).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    if (topRules.length > 0) {
+      console.log(`\n${BOLD}Top Triggered Rules:${NC}`);
+      for (const [r, c] of topRules) console.log(`  ${r.padEnd(32)} (${c})`);
+    }
+  }
+  if (options.byAdapter || Object.keys(adapterCounts).length > 0) {
+    const adEntries = Object.entries(adapterCounts);
+    if (adEntries.length > 0) {
+      console.log(`\n${BOLD}Adapter Breakdown:${NC}`);
+      for (const [ad, c] of adEntries) console.log(`  ${ad.padEnd(20)} (${c})`);
+    }
+  }
   console.log(`${BOLD}------------------------------------------------------------${NC}\n`);
 
-  return { total: entries.length, roleCounts, securityBlocks, policyWarnings, coldReviewPasses, coldReviewAborts };
+  return stats;
 }
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -459,6 +620,20 @@ if (isMain) {
       }
       break;
     }
+    case 'style':
+    case 'style-check': {
+      const localStyle = path.join(TARGET_DIR, '.agents/hooks/pre-commit-style-guard.js');
+      const stylePath = fs.existsSync(localStyle)
+        ? localStyle
+        : path.join(CLI_DIR, '.agents/hooks/pre-commit-style-guard.js');
+      const styleArgs = args.slice(1).length > 0 ? args.slice(1) : ['--test'];
+      try {
+        execFileSync(process.execPath, [stylePath, ...styleArgs], { stdio: 'inherit', cwd: TARGET_DIR });
+      } catch {
+        process.exit(1);
+      }
+      break;
+    }
     case 'commit-check':
     case 'commit': {
       const localCommit = path.join(TARGET_DIR, '.agents/hooks/git-commit-guard.js');
@@ -497,11 +672,83 @@ if (isMain) {
       }
       break;
     }
+    case 'hook': {
+      const localDisp = path.join(TARGET_DIR, '.agents/hooks/runtime/dispatcher.js');
+      const dispPath = fs.existsSync(localDisp)
+        ? localDisp
+        : path.join(CLI_DIR, '.agents/hooks/runtime/dispatcher.js');
+      try {
+        execFileSync(process.execPath, [dispPath, ...args.slice(1)], { stdio: 'inherit', cwd: TARGET_DIR });
+      } catch {
+        process.exit(1);
+      }
+      break;
+    }
+    case 'adapters': {
+      const sub = args[1] || 'status';
+      if (sub === 'install') {
+        const tgtArg = args.find(a => a.startsWith('--target='));
+        const targets = tgtArg ? tgtArg.slice('--target='.length).split(',') : ['auto'];
+        const installed = installProviderAdapters(TARGET_DIR, targets);
+        if (installed.length === 0) {
+          console.log(`${YELLOW}No provider directories (.claude, .gemini, .cursor) detected. Pass --target=claude,gemini,cursor or --target=all.${NC}`);
+        } else {
+          for (const item of installed) {
+            console.log(`${GREEN}+ Wired ${item.target} adapter:${NC} ${path.relative(TARGET_DIR, item.path)}`);
+          }
+        }
+      } else {
+        const statuses = getAdapterStatus(TARGET_DIR);
+        if (args.includes('--json')) {
+          console.log(JSON.stringify(statuses, null, 2));
+        } else {
+          console.log(`\n${CYAN}${BOLD}PROVIDER ADAPTER STATUS${NC}`);
+          for (const st of statuses) {
+            const flag = st.wired ? `${GREEN}WIRED${NC}` : (st.exists ? `${YELLOW}PRESENT (UNWIRED)${NC}` : 'NOT PRESENT');
+            console.log(`  ${st.target.padEnd(14)} ${flag} (${path.relative(TARGET_DIR, st.path)})`);
+          }
+          console.log('');
+        }
+      }
+      break;
+    }
+    case 'cascade': {
+      const localCascade = path.join(TARGET_DIR, '.agents/hooks/monorepo-cascade-scope.js');
+      const cascadePath = fs.existsSync(localCascade)
+        ? localCascade
+        : path.join(CLI_DIR, '.agents/hooks/monorepo-cascade-scope.js');
+      try {
+        execFileSync(process.execPath, [cascadePath, ...args.slice(1)], { stdio: 'inherit', cwd: TARGET_DIR });
+      } catch {
+        process.exit(1);
+      }
+      break;
+    }
+    case 'audit-fp': {
+      const eventId = args[1];
+      if (!eventId || eventId.startsWith('-')) {
+        console.error(`${RED}Usage: stng audit-fp <eventId> [--note "reason"]${NC}`);
+        process.exit(1);
+      }
+      const noteIdx = args.indexOf('--note');
+      const note = noteIdx !== -1 ? (args[noteIdx + 1] || '') : '';
+      const res = markFalsePositive(eventId, note, { rootDir: TARGET_DIR });
+      console.log(`${GREEN}Marked ${res.eventId} as false positive:${NC} ${res.note}`);
+      break;
+    }
     case 'audit-stats':
     case 'log':
     case 'log:stats':
       if (args.includes('--stats') || args.includes('stats') || command === 'log:stats' || command === 'audit-stats') {
-        displayLogStats(TARGET_DIR);
+        const sinceArg = args.find(a => a.startsWith('--since='));
+        const expArg = args.find(a => a.startsWith('--export='));
+        displayLogStats(TARGET_DIR, {
+          since: sinceArg ? sinceArg.slice('--since='.length) : undefined,
+          json: args.includes('--json'),
+          byRule: args.includes('--by-rule'),
+          byAdapter: args.includes('--by-adapter'),
+          exportFormat: expArg ? expArg.slice('--export='.length) : undefined
+        });
       } else {
         const auditMd = path.join(TARGET_DIR, '.agents/audit_log.md');
         if (fs.existsSync(auditMd)) {

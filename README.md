@@ -1,6 +1,6 @@
 # STNG-framework (*Structured Tactical Node Governance*)
 
-> **Deterministic Core Runtime for AI Coding Agents** — Pre-tool shell/path guards, edit circuit-breaker, post-edit policy & KISS heuristics, SDD Zero-Context Cold Review (`Lower Deck`), immutable audit ledger, skill security scanner, and monorepo workspace cascade scoping. Zero external runtime dependencies (`Node.js >= 18.0.0` stdlib only).
+> **Deterministic Agent Governance Runtime** — Multi-provider hook adapters (Claude Code, Gemini CLI, Cursor, Antigravity), POSIX shell & symlink/realpath guards, edit circuit-breaker, adaptive `.agents/policy.json` profiles, post-edit policy/legal/KISS checks, SDD Zero-Context Cold Review (`Lower Deck`), append-only JSONL observability ledger, skill security scanner, and monorepo workspace cascade scoping. Zero external runtime dependencies (`Node.js >= 18.0.0` stdlib only).
 
 For interactive project discovery, multi-stack scaffolding, heterogeneous model fleet orchestration, and governance drift auditing (`iss doctor`), use the companion CLI repository: **ISS-Enterprise** (*Intelligent Stack Scaffolding for Enterprise*).
 
@@ -41,16 +41,22 @@ pnpm run typecheck   # Strict tsc --noEmit verification via JSDoc + types/index.
 
 | Module | Path | Purpose |
 | :--- | :--- | :--- |
+| Unified Hook Runtime & Adapters | `.agents/hooks/runtime/` | `event-schema.js`, `adapters.js` (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), `dispatcher.js`, `adapter-config-generator.js`, `shell-analyzer.js`, `policy-loader.js`, `node-cve-baseline.js`. |
+| Session Auto-Update | `.agents/hooks/session-auto-update.js` | Checks for pending governance updates on `sessionStart` and applies verified updates through the Quadruple Security Gate with atomic rollback. |
 | Theme Loader | `.agents/hooks/theme-loader.js` | Resolves `standard`, `naval`, or untracked `local` themes, deck zones (`Bridge` / `Lower Deck` / `Sim Deck`), hook labels, and Mission Clock formatting. |
-| Pre-Tool Shell Guard | `.agents/hooks/pre-tool-shell-guard.js` | Normalizes paths against traversal and blocks destructive shell commands (`rm -rf /`, `curl \| bash`, `chmod 777`, `DROP DATABASE`) and writes to `/etc`, `/root`, `.ssh/`, `.env.production`. Supports `SHIELD_RIGIDITY=standard \| strict \| fast-track`. |
-| Edit Circuit Breaker | `.agents/hooks/edit-circuit-breaker.js` | Halts execution if the same file is edited >5 times within 10 minutes (`preToolUse`). |
-| Post-Edit Policy & KISS Check | `.agents/hooks/post-edit-policy-check.js` | Strips comments/string literals, exempts CLI `console.log`, flags `setInterval` HTTP polling (`ERROR`), forbidden Tailwind imports (`ERROR` unless `ALLOW_TAILWIND=true`), and KISS warnings (`KISS_DEEP_NESTING`, `KISS_EXCESSIVE_PARAMS`, `KISS_LONG_FUNCTION`, `KISS_EXCESSIVE_FILE_LENGTH`, `KISS_SWALLOWED_ERROR`). |
-| Audit Log Writer | `.agents/hooks/audit-log-writer.js` | Appends structured JSON and Markdown records (including SDD `SPEC_AUDIT_EVENTS`: `spec_drafted`, `cold_review_abort`, `cold_review_pass`, `spec_approved`) to `.agents/audit_log.json` and `.agents/audit_log.md`. |
+| Pre-Tool Shell & Path Guard | `.agents/hooks/pre-tool-shell-guard.js` | POSIX shell lexer + symlink/realpath resolution blocking obfuscated destructive commands, workspace escapes, and governance self-tampering. Supports `SHIELD_RIGIDITY=standard \| strict \| fast-track`. |
+| Edit Circuit Breaker | `.agents/hooks/edit-circuit-breaker.js` | Halts execution if the same file is edited beyond threshold within sliding window (`preToolUse`). |
+| Git Commit Guard | `.agents/hooks/git-commit-guard.js` | Enforces Conventional Commits (11 Angular types, breaking changes, anti-vague/mixed checks) and writes `.agents/daily-log/YYYY-MM-DD.md`. |
+| App Store Compliance Guard | `.agents/hooks/app-store-compliance-guard.js` | Guards mobile App Store & Google Play submit commands and audits privacy manifests, account deletion, permissions, and readiness (`when: "mobile"`). |
+| Pre-Commit Style Guard | `.agents/hooks/pre-commit-style-guard.js` | Verifies UI/style changes against Strict Styling Governance and 20 Anti-AI-Slop signals (`when: "ui"`), respecting `.agents/policy.json` and inline suppressions. |
+| Post-Edit Policy & KISS Check | `.agents/hooks/post-edit-policy-check.js` | Strips comments/strings/RegExps, exempts CLI `console.log`, flags bounded `setInterval` HTTP polling, disallowed Tailwind, secret env leaks, and KISS heuristics. |
+| Post-Edit Legal Check | `.agents/hooks/post-edit-legal-check.js` | Checks GDPR self-hosted fonts, COPPA age gates, CAN-SPAM unsubscribe, DMCA upload notices, and sensitive PII/health logs. |
+| Audit Log Writer | `.agents/hooks/audit-log-writer.js` | Appends O(1) atomic JSONL records (`.agents/audit_log.jsonl`), legacy JSON, and Markdown transcripts with latency, rule, adapter, and false-positive tracking. |
 | Zero-Context Cold Review | `.agents/skills/adversarial-meta-review/SKILL.md` | Stateless **Lower-Deck** 3-gate Pass/Abort rubric (`references/cold-review-rubric.md`) and SDD `templates/spec.md` for Vital Logic changes. |
 | KISS Simplicity Protocol | `.agents/rules/kiss-simplicity-protocol.md` | Operational simplicity guidelines pairing cleanly with `.agents/skills/code-health-and-minimalism/SKILL.md`. |
 | Skill Security Scanner | `.agents/hooks/skill-security-scanner.js` | Scans `SKILL.md` files for prompt injection overrides, credential harvesting, and C2 exfiltration (`preSkillInvocation`), plus optional `skillspector` CLI integration. |
-| Monorepo Cascade Scope | `.agents/hooks/monorepo-cascade-scope.js` | Computes downstream affected workspace packages from `package.json` dependency DAG (with heuristic fallback). |
-| Node CVE Baseline Check | `scripts/node-runtime-cve-check.js` | Verifies local Node.js version (including Node 24 LTS & v18 EOL advisories) against embedded baselines offline. |
+| Monorepo Cascade Scope v2 | `.agents/hooks/monorepo-cascade-scope.js` | Discovers `pnpm-workspace.yaml` / `package.json#workspaces`, `tsconfig` references, `customEdges`, and root config blast radius to compute downstream impact. |
+| Node CVE & Adaptive Policy | `scripts/node-runtime-cve-check.js` | Checks Node.js runtime against CVE baselines offline; flexible for patched existing projects and recommends latest stable LTS (`24.x`) on greenfield repos. |
 | Semgrep SAST Rules | `.semgrep.yml` | Static rules (`gov-*`) for continuous polling, `node:` import prefix, `exec` command injection, `eval`, and hardcoded secrets. |
 
 ---
@@ -95,16 +101,25 @@ Example untracked `.agent-theme.local.json` (excluded from Git via `.gitignore`)
 
 ```bash
 node ./bin/stng.js help
-node ./bin/stng.js init [--provider=gemini] [--theme=standard|naval|local] [--allow-tailwind] [--force]
+node ./bin/stng.js init [--provider=gemini] [--theme=standard|naval|local] [--profile=node-backend] [--adapters=all] [--allow-tailwind] [--force]
+node ./bin/stng.js hook --event=preToolUse --adapter=auto
+node ./bin/stng.js adapters [install --target=claude|gemini|cursor|all | status]
+node ./bin/stng.js cascade --staged --json
 node ./bin/stng.js theme
 node ./bin/stng.js guard                  # Pre-tool shell & path guard self-test (alias: shield)
 node ./bin/stng.js policy                 # Post-edit policy & KISS self-test (alias: health)
+node ./bin/stng.js legal                  # Post-edit legal compliance self-test / --audit
+node ./bin/stng.js app-store --audit .    # Mobile App Store & Google Play compliance audit
+node ./bin/stng.js style                  # Pre-commit UI/UX style & Anti-AI-Slop guard
+node ./bin/stng.js commit-check           # Conventional Commits guard self-test
 node ./bin/stng.js scan-skill .agents/skills/security-guardrails
-node ./bin/stng.js cve-check              # Offline Node.js CVE baseline verification
+node ./bin/stng.js cve-check              # Offline Node.js CVE & greenfield baseline verification
 node ./bin/stng.js circuit:reset          # Clear edit circuit-breaker counters
-node ./bin/stng.js audit-stats            # Governance & Cold Review telemetry (alias: log --stats)
+node ./bin/stng.js audit-stats --by-rule  # Governance, latency, false-positive & Cold Review telemetry
+node ./bin/stng.js audit-fp <id> --note "reason"  # Mark an audit event as false positive
 node ./bin/stng.js advise                 # Lifecycle-aware repository advisor
 node ./bin/stng.js update [--check]       # Security-gated upstream updater
+node ./bin/stng.js auto-update [--check]  # Session-start security-gated auto-updater
 node ./bin/stng.js demo                   # <1s reproducible quickstart demo
 node ./bin/stng.js test                   # Run native node --test suite in Simulation Sandbox
 ```
@@ -121,5 +136,6 @@ node ./bin/stng.js test                   # Run native node --test suite in Simu
 ---
 
 ## Status & External Tooling
-- **Implemented & Tested:** Zero-dep theme loader (`standard` / `naval` / `local`), all 6 hook modules + KISS heuristics, Node CVE baseline check, `.semgrep.yml` rules, programmatic ESM API (`index.js`), and `stng` CLI (`node --test`).
+- **Implemented & Tested (`v2.5.0`):** Unified Hook Runtime & 5 Provider Adapters (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), adaptive `.agents/policy.json` with 7 profiles, 10 deterministic hook modules, POSIX shell lexer & symlink/realpath guard, Node CVE & greenfield policy, Monorepo Cascade v2, JSONL observability, `.semgrep.yml` rules, programmatic ESM API (`index.js`), and `stng` CLI (`node --test`).
+- **Security & Compatibility Docs:** See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and [docs/COMPATIBILITY_MATRIX.md](docs/COMPATIBILITY_MATRIX.md).
 - **Optional External Binaries:** `skillspector` CLI integration and Semgrep CI scanning enhance checks when installed on `PATH`; built-in Node.js checks work offline without them.

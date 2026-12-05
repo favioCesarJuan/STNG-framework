@@ -178,10 +178,17 @@ export type AppendAuditOptions = ThemeOptions;
 export interface AuditLogStats {
   total: number;
   roleCounts: Record<string, number>;
+  ruleCounts?: Record<string, number>;
+  adapterCounts?: Record<string, number>;
   securityBlocks: number;
   policyWarnings: number;
+  overrides?: number;
+  falsePositives?: number;
+  falsePositiveRate?: number;
   coldReviewPasses: number;
   coldReviewAborts: number;
+  churnHotspots?: Record<string, number>;
+  latencyMs?: { p50: number; p95: number; max: number };
 }
 
 export interface SkillSuspiciousPattern {
@@ -256,11 +263,22 @@ export interface NodeBaselineEntry {
 
 export type NodeBaseline = Record<string, NodeBaselineEntry>;
 
+export interface ProjectNodeRequirement {
+  source: string;
+  raw: string;
+  minMajor: number | null;
+  exactMajor: number | null;
+}
+
 export interface NodeRuntimeAudit {
   ok: boolean;
   currentVersion: string;
   findings: string[];
   eolWarning: string | null;
+  greenfieldWarning?: string | null;
+  compatibilityWarning?: string | null;
+  projectRequirement?: ProjectNodeRequirement | null;
+  recommendedLts?: string;
 }
 
 export interface LifecycleGaps {
@@ -463,6 +481,18 @@ export interface DailyCommitLogResult {
   error?: string;
 }
 
+export interface StyleFinding {
+  ruleId: string;
+  signal: string;
+  message: string;
+  line?: number;
+}
+
+export interface StyleCheckResult {
+  passed: boolean;
+  findings: StyleFinding[];
+}
+
 export const ROLES_CATALOG: RoleDefinition[];
 export const POLICY_RULES: PolicyRule[];
 export const HEALTH_RULES: PolicyRule[];
@@ -482,6 +512,7 @@ export const DEFAULT_COOLDOWN_MS: number;
 export const MOBILE_ONLY_HOOKS: Set<string>;
 export const MOBILE_ONLY_RULES: Set<string>;
 export const MOBILE_ONLY_SKILLS: Set<string>;
+export const UI_ONLY_HOOKS: Set<string>;
 export const APP_STORE_RULES: AppStoreRule[];
 export const CONVENTIONAL_TYPES: ConventionalTypeEntry[];
 export const VAGUE_DESCRIPTIONS: Set<string>;
@@ -567,7 +598,12 @@ export function recordDailyCommitLog(
   options?: { rootDir?: string }
 ): DailyCommitLogResult;
 
-export function auditNodeRuntime(options?: { version?: string }): Promise<NodeRuntimeAudit>;
+export function auditNodeRuntime(options?: {
+  version?: string;
+  rootDir?: string;
+  lifecycleStage?: string;
+  rigidity?: string;
+}): Promise<NodeRuntimeAudit>;
 export function getInstalledVersion(targetDir: string): string;
 export function runFrameworkUpdate(
   targetDir?: string,
@@ -615,10 +651,86 @@ export function runLifecycleAdvisor(
   options?: { yes?: boolean }
 ): Promise<LifecycleResult>;
 
-export function displayLogStats(targetDir?: string): AuditLogStats | null;
+export function hasUiSurface(rootDir?: string): boolean;
+export function checkStyleFile(
+  filePath: string,
+  content: string,
+  options?: { allowTailwind?: boolean }
+): StyleCheckResult;
+
+export function displayLogStats(
+  targetDir?: string,
+  options?: { since?: string; json?: boolean; byRule?: boolean; byAdapter?: boolean; exportFormat?: string }
+): AuditLogStats | null;
 export function runInit(options?: InitOptions): void;
 export function printCrewThemeNotice(
   activeTheme?: string,
   options?: { rootDir?: string }
 ): void;
+export interface CascadeReport {
+  affected: string[];
+  direct: string[];
+  transitive: string[];
+  globalTriggerFiles: string[];
+  graph: Record<string, string[]>;
+}
+
+export const LATEST_STABLE_LTS: { major: number; recommended: string; min: string };
+export const BUILT_IN_PROFILES: Record<string, Record<string, any>>;
+
+export function resolveRealTargetPath(
+  target?: string,
+  rootDir?: string
+): { lexical: string; real: string; symlinkTarget: string | null };
+
+export function checkFilePolicyWithReport(
+  filePath: string,
+  content: string,
+  options?: PolicyCheckOptions & { rootDir?: string }
+): { issues: PolicyCheckResult; suppressed: Array<{ ruleId: string; reason: string; file: string }> };
+
+export function readAuditEntries(rootDir?: string): AuditLogEntry[];
+export function markFalsePositive(
+  eventId: string,
+  note?: string,
+  options?: { rootDir?: string }
+): { marked: boolean; eventId: string; note: string };
+
+export function calculateCascadeReport(changedFiles?: string[], rootDir?: string): CascadeReport;
+export function detectProjectNodeRequirement(rootDir?: string): ProjectNodeRequirement | null;
+export function evaluateNodeRuntimePolicy(options?: {
+  version?: string;
+  rootDir?: string;
+  lifecycleStage?: string;
+  rigidity?: string;
+  label?: string;
+}): NodeRuntimeAudit & { major: number };
+
+export function dispatchEvent(event: Record<string, any>, options?: { skipAudit?: boolean }): Record<string, any>;
+export function detectAdapter(raw?: Record<string, any>, explicitAdapter?: string): string;
+export function parseProviderPayload(
+  raw?: Record<string, any>,
+  options?: { adapter?: string; eventType?: string; cwd?: string }
+): Record<string, any>;
+export function formatProviderResponse(
+  decision: Record<string, any>,
+  event: Record<string, any>
+): { exitCode: number; stdoutJson: Record<string, any>; stderrText: string | null };
+export function installProviderAdapters(
+  rootDir: string,
+  targets?: string[]
+): Array<{ target: string; path: string; updated: boolean }>;
+export function getAdapterStatus(
+  rootDir: string
+): Array<{ target: string; path: string; exists: boolean; wired: boolean }>;
+export function loadPolicyConfig(rootDir?: string): Record<string, any>;
+export function matchGlob(relPath: string, patterns?: string[]): boolean;
+export function parseInlineSuppressions(content?: string): Array<{ line: number; rules: string[]; reason: string; scope: string }>;
+export function analyzeShellCommand(command?: string): {
+  segments: string[];
+  normalizedCommands: string[][];
+  redirectionTargets: string[];
+  subCommands: string[];
+};
+
 export const printThemeNotice: typeof printCrewThemeNotice;

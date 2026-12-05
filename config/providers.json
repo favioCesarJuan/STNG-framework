@@ -7,7 +7,7 @@
     "gemini": {
       "name": "Google Gemini",
       "envKey": "GEMINI_API_KEY",
-      "orchestratorModel": "gemini-2.5-pro",
+      "orchestratorModel": "gemini-3-pro",
       "mechanicModel": "gemini-2.5-flash",
       "reasoningEffort": "high",
       "contextWindow": 1048576,
@@ -17,10 +17,10 @@
         "mechanical": 0.0
       },
       "roles": {
-        "lead-orchestrator": "gemini-2.5-pro",
-        "systems-logic-analyst": "gemini-2.5-pro",
-        "architecture-lead": "gemini-2.5-pro",
-        "meta-critic-evaluator": "gemini-2.5-pro",
+        "lead-orchestrator": "gemini-3-pro",
+        "systems-logic-analyst": "gemini-3-pro",
+        "architecture-lead": "gemini-3-pro",
+        "meta-critic-evaluator": "gemini-3-pro",
         "security-guardrail": "gemini-2.5-flash",
         "quality-health-auditor": "gemini-2.5-flash",
         "ux-design-enforcer": "gemini-2.5-flash",
@@ -30,8 +30,8 @@
     "claude": {
       "name": "Anthropic Claude",
       "envKey": "ANTHROPIC_API_KEY",
-      "orchestratorModel": "claude-3-7-sonnet",
-      "mechanicModel": "claude-3-5-haiku",
+      "orchestratorModel": "claude-sonnet-4-6",
+      "mechanicModel": "claude-haiku-4-5",
       "reasoningEffort": "extended_thinking",
       "contextWindow": 200000,
       "temperature": {
@@ -40,37 +40,37 @@
         "mechanical": 0.0
       },
       "roles": {
-        "lead-orchestrator": "claude-3-7-sonnet",
-        "systems-logic-analyst": "claude-3-7-sonnet",
-        "architecture-lead": "claude-3-7-sonnet",
-        "meta-critic-evaluator": "claude-3-7-sonnet",
-        "security-guardrail": "claude-3-5-haiku",
-        "quality-health-auditor": "claude-3-5-haiku",
-        "ux-design-enforcer": "claude-3-5-haiku",
-        "test-automation-runner": "claude-3-5-haiku"
+        "lead-orchestrator": "claude-sonnet-4-6",
+        "systems-logic-analyst": "claude-sonnet-4-6",
+        "architecture-lead": "claude-sonnet-4-6",
+        "meta-critic-evaluator": "claude-sonnet-4-6",
+        "security-guardrail": "claude-haiku-4-5",
+        "quality-health-auditor": "claude-haiku-4-5",
+        "ux-design-enforcer": "claude-haiku-4-5",
+        "test-automation-runner": "claude-haiku-4-5"
       }
     },
     "openai": {
       "name": "OpenAI",
       "envKey": "OPENAI_API_KEY",
-      "orchestratorModel": "gpt-4o",
-      "mechanicModel": "gpt-4o-mini",
+      "orchestratorModel": "gpt-5.2",
+      "mechanicModel": "gpt-5-mini",
       "reasoningEffort": "medium",
-      "contextWindow": 128000,
+      "contextWindow": 200000,
       "temperature": {
         "reasoning": 0.1,
         "creative": 0.7,
         "mechanical": 0.0
       },
       "roles": {
-        "lead-orchestrator": "gpt-4o",
-        "systems-logic-analyst": "o3-mini",
-        "architecture-lead": "gpt-4o",
-        "meta-critic-evaluator": "o3-mini",
-        "security-guardrail": "gpt-4o-mini",
-        "quality-health-auditor": "gpt-4o-mini",
-        "ux-design-enforcer": "gpt-4o-mini",
-        "test-automation-runner": "gpt-4o-mini"
+        "lead-orchestrator": "gpt-5.2",
+        "systems-logic-analyst": "gpt-5.2",
+        "architecture-lead": "gpt-5.2",
+        "meta-critic-evaluator": "gpt-5.2",
+        "security-guardrail": "gpt-5-mini",
+        "quality-health-auditor": "gpt-5-mini",
+        "ux-design-enforcer": "gpt-5-mini",
+        "test-automation-runner": "gpt-5-mini"
       }
     },
     "deepseek": {

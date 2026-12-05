@@ -11,7 +11,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { getHookLabel } from './theme-loader.js';
+import {
+  loadPolicyConfig,
+  resolveRuleSeverity,
+  matchGlob,
+  parseInlineSuppressions,
+  findMatchingSuppression
+} from './runtime/policy-loader.js';
+import { readHookStdin, parseProviderPayload, emitProviderResponse } from './runtime/adapters.js';
 
 const legalLabel = () => getHookLabel('legal');
 const simLabel = () => getHookLabel('sim');
@@ -141,15 +150,22 @@ export function checkFileLegalCompliance(filePath, content, options = {}) {
   const ext = path.extname(String(filePath || '')).toLowerCase();
   if (!ext || !SCANNABLE_EXTENSIONS.has(ext)) return [];
 
-  const allowExternalFonts = options.allowExternalFonts ?? (process.env.ALLOW_EXTERNAL_FONTS === 'true');
-  const rigidity = String(options.rigidity || process.env.SHIELD_RIGIDITY || 'standard').toLowerCase();
+  const policy = loadPolicyConfig(/** @type {any} */ (options).rootDir || process.cwd());
+  if (matchGlob(filePath, policy.ignorePaths)) return [];
+
+  const allowExternalFonts = options.allowExternalFonts ?? (policy.rules.LEGAL_EXTERNAL_GOOGLE_FONTS === 'off' || process.env.ALLOW_EXTERNAL_FONTS === 'true');
+  const rigidity = String(options.rigidity || policy.rigidity || process.env.SHIELD_RIGIDITY || 'standard').toLowerCase();
   const stripped = stripCommentsKeepStrings(content);
+  const suppressions = parseInlineSuppressions(content);
   /** @type {LegalViolation[]} */
   const issues = [];
   /** @param {string} ruleId */
   const pushRule = (ruleId) => {
+    if (findMatchingSuppression(ruleId, undefined, suppressions)) return;
     const v = createViolation(ruleId, filePath, rigidity);
-    if (v) issues.push(v);
+    if (!v) return;
+    const eff = resolveRuleSeverity(ruleId, v.severity, { ...policy, rigidity });
+    if (eff) issues.push({ ...v, severity: eff });
   };
 
   if (!allowExternalFonts && GOOGLE_FONTS_REGEX.test(stripped)) pushRule('LEGAL_EXTERNAL_GOOGLE_FONTS');
@@ -294,7 +310,7 @@ function runSelfTest() {
   process.exit(1);
 }
 
-function runCli() {
+async function runCli() {
   if (process.argv.includes('--test')) { runSelfTest(); return; }
   const auditIdx = process.argv.indexOf('--audit');
   if (auditIdx !== -1) {
@@ -309,6 +325,40 @@ function runCli() {
     const norm = f.replace(/\\/g, '/');
     return !/(?:^|\/)(?:test|tests)\//.test(norm) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(norm) && !/(?:^|\/)\.agents\/hooks\/post-edit-legal-check\.js$/.test(norm);
   });
+
+  if (files.length === 0 && !process.stdin.isTTY) {
+    const raw = (await readHookStdin(250)).trim();
+    if (raw) {
+      let parsed = {};
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        process.exit(0);
+      }
+      const event = parseProviderPayload(parsed, { eventType: 'postToolUse' });
+      /** @type {LegalViolation[]} */
+      const totalIssues = [];
+      for (const f of event.filePaths) {
+        const abs = path.isAbsolute(f) ? f : path.resolve(event.cwd, f);
+        if (!fs.existsSync(abs)) continue;
+        try {
+          totalIssues.push(...checkFileLegalCompliance(abs, fs.readFileSync(abs, 'utf-8'), /** @type {any} */ ({ rootDir: event.cwd })));
+        } catch { /* fallback: skip unreadable edited file */ }
+      }
+      const errors = totalIssues.filter(i => i.severity === 'ERROR');
+      const warnings = totalIssues.map(i => `[${i.severity}] ${i.ruleId}: ${i.message}`);
+      emitProviderResponse({
+        decision: errors.length > 0 ? 'block' : (warnings.length > 0 ? 'warn' : 'allow'),
+        hookName: 'post-edit-legal-check',
+        ruleId: errors[0]?.ruleId,
+        reason: errors.length > 0 ? errors.map(e => `${e.ruleId}: ${e.message}`).join(' | ') : undefined,
+        warnings,
+        findings: totalIssues
+      }, event);
+      return;
+    }
+  }
+
   /** @type {LegalViolation[]} */
   const totalIssues = [];
   for (const file of files) {
@@ -320,6 +370,6 @@ function runCli() {
   process.exit(totalIssues.some(i => i.severity === 'ERROR') ? 1 : 0);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   runCli();
 }

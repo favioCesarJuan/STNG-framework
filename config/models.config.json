@@ -8,20 +8,20 @@
   "providers": {
     "google": {
       "name": "Google Gemini",
-      "highReasoningModel": "gemini-2.5-pro",
+      "highReasoningModel": "gemini-3-pro",
       "fastEconomyModel": "gemini-2.5-flash",
       "contextWindow": 1000000
     },
     "anthropic": {
       "name": "Anthropic Claude",
-      "highReasoningModel": "claude-3-7-sonnet",
-      "fastEconomyModel": "claude-3-5-haiku",
+      "highReasoningModel": "claude-sonnet-4-6",
+      "fastEconomyModel": "claude-haiku-4-5",
       "contextWindow": 200000
     },
     "openai": {
       "name": "OpenAI",
-      "highReasoningModel": "o3-mini",
-      "fastEconomyModel": "gpt-4o-mini",
+      "highReasoningModel": "gpt-5.2",
+      "fastEconomyModel": "gpt-5-mini",
       "contextWindow": 200000
     },
     "deepseek": {

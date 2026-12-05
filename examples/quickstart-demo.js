@@ -18,6 +18,8 @@ import { evaluateSecurity } from '../.agents/hooks/pre-tool-shell-guard.js';
 import { checkFilePolicy } from '../.agents/hooks/post-edit-policy-check.js';
 import { appendAuditLog, formatMissionClock } from '../.agents/hooks/audit-log-writer.js';
 import { resolveThemeMode, getHookLabel, getZoneName } from '../.agents/hooks/theme-loader.js';
+import { parseProviderPayload } from '../.agents/hooks/runtime/adapters.js';
+import { dispatchEvent } from '../.agents/hooks/runtime/dispatcher.js';
 
 const explicitThemeArg = process.argv.find(a => a.startsWith('--theme='));
 const theme = resolveThemeMode(process.argv.slice(2));
@@ -57,9 +59,19 @@ try {
   }, { rootDir: tmpDir });
 
   console.log('3. Audit Log Written:');
-  console.log(`   - JSON: ${path.join(tmpDir, '.agents/audit_log.json')}`);
-  console.log(`   - MD:   ${path.join(tmpDir, '.agents/audit_log.md')}`);
+  console.log(`   - JSONL: ${path.join(tmpDir, '.agents/audit_log.jsonl')}`);
+  console.log(`   - JSON:  ${path.join(tmpDir, '.agents/audit_log.json')}`);
+  console.log(`   - MD:    ${path.join(tmpDir, '.agents/audit_log.md')}`);
   console.log(`   - Entry ID: ${entry.id} | Timestamp: ${entry.missionClock ? formatMissionClock() : entry.timestamp}\n`);
+
+  // 4. Unified Multi-Provider Dispatcher (Claude Code adapter)
+  const claudeEvent = parseProviderPayload(
+    { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'bash -c "rm -rf /"' }, cwd: tmpDir },
+    { adapter: 'claude', eventType: 'preToolUse' }
+  );
+  const claudeDecision = dispatchEvent(claudeEvent);
+  console.log('4. Unified Hook Dispatcher (Claude Code Adapter):');
+  console.log(`   - decision=${claudeDecision.decision} | ruleId=${claudeDecision.ruleId} | latency=${claudeDecision.durationMs}ms\n`);
   console.log(`=== ${getHookLabel('sim')} DEMO COMPLETE (<1s, 0 external dependencies) ===\n`);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });

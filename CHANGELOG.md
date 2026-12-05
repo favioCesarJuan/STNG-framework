@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.0] - 2026-12-04
+
+### Added
+- **Unified Hook Runtime & Multi-Provider Adapters (`.agents/hooks/runtime/`)**: Added `event-schema.js`, `adapters.js` (`claude`, `gemini`, `cursor`, `antigravity`, `generic`), `dispatcher.js`, and `adapter-config-generator.js` (`.claude/settings.json`, `.gemini/settings.json`, `.cursor/hooks.json`), plus `stng hook` and `stng adapters` CLI commands.
+- **Real Security Hardening & Threat Model (`docs/THREAT_MODEL.md`)**: Added `shell-analyzer.js` POSIX lexer, `resolveRealTargetPath` symlink/dangling-symlink detection, `workspaceBoundary` enforcement, governance anti-tampering protection, unified fail-closed stdin handling across all `preToolUse` hooks, and `test/adversarial-security.test.js`.
+- **Adaptive Node.js Runtime Policy (`runtime/node-cve-baseline.js`)**: Unified CVE baseline checking with project version detection (`.nvmrc`, `.node-version`, `.tool-versions`, `engines.node`, `Dockerfile`) — flexible for patched existing projects while recommending/enforcing latest stable LTS (`24.x`) on greenfield projects.
+- **Adaptive Policy Engine & Profiles (`runtime/policy-loader.js`)**: Added `.agents/policy.json` with 7 built-in profiles (`minimal`, `node-backend`, `web-css-modules`, `web-tailwind`, `mobile-expo`, `strict-enterprise`, `polyglot`), glob exclusions, and audited inline suppressions (`stng-disable-next-line`).
+- **Monorepo Cascade Scope v2**: Added `pnpm-workspace.yaml` & `package.json#workspaces` discovery, `tsconfig.json` project references, `customEdges`, longest-prefix matching for nested workspaces, root global config blast-radius propagation, `calculateCascadeReport`, and full CLI (`stng cascade`).
+- **Actionable Observability (`audit_log.jsonl`)**: Added O(1) atomic append-only JSONL ledger, automatic dispatcher telemetry, `stng audit-stats` filtering/latency/rule/adapter breakdowns (`--since`, `--json`, `--by-rule`, `--by-adapter`, `--export=md|csv`), and `stng audit-fp` false-positive tracking.
+- **E2E Session Tests & Automated Docs Governance**: Added `test/integration-sessions.test.js`, `scripts/verify-docs.js` (`pnpm run docs:verify`), and `docs/COMPATIBILITY_MATRIX.md`.
+
+### Fixed
+- **Static Policy False Positives**: Fixed greedy `/s` regex in `NO_CONTINUOUS_POLLING`, restricted `KISS_EXCESSIVE_PARAMS` to function definitions only, added RegExp literal handling in `stripCommentsAndStrings`, skipped brace-nesting on `.py` files, and calibrated `pre-commit-style-guard.js` comment stripping and subjective signal severities.
+- **Contract & Portability Parity**: Restored self-contained `@typedef`s in `app-store-compliance-guard.js`, standardized `fileURLToPath(import.meta.url)` across all hooks/scripts, synced `index.js` <-> `types/index.d.ts`, and pruned `UI_ONLY_HOOKS` on non-UI `stng init`.
+
+---
+
 ## [2.4.0] - 2026-12-04
 
 ### Added

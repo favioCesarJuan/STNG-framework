@@ -3,20 +3,23 @@
  * ==============================================================================
  * AUDIT LOG WRITER (Immutable Multi-Agent Governance Ledger)
  * ==============================================================================
- * Appends structured execution records to .agents/audit_log.json and
- * renders a human-readable Markdown transcript at .agents/audit_log.md.
+ * Appends structured execution records atomically to .agents/audit_log.jsonl,
+ * maintains .agents/audit_log.json (retrocompat) and .agents/audit_log.md,
+ * and supports stdin invocation as a postInvocation / postToolUse hook.
  * ==============================================================================
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import {
   loadThemeConfig,
   formatMissionClock,
   computeMissionDateCode,
   getHookLabel
 } from './theme-loader.js';
+import { readHookStdin, parseProviderPayload, emitProviderResponse } from './runtime/adapters.js';
 
 export { formatMissionClock, computeMissionDateCode };
 
@@ -37,6 +40,10 @@ export const SPEC_AUDIT_EVENTS = {
  *   crossModel?: boolean
  * }} SpecAuditMeta
  * @typedef {{
+ *   markedAt: string,
+ *   note: string
+ * }} FalsePositiveMeta
+ * @typedef {{
  *   from?: string,
  *   to?: string,
  *   event?: string,
@@ -45,7 +52,16 @@ export const SPEC_AUDIT_EVENTS = {
  *   securityStatus?: string,
  *   details?: string,
  *   filesTouched?: string[],
- *   specMeta?: SpecAuditMeta
+ *   specMeta?: SpecAuditMeta,
+ *   hookName?: string,
+ *   adapter?: string,
+ *   agentId?: string|null,
+ *   sessionId?: string|null,
+ *   toolName?: string,
+ *   ruleId?: string|null,
+ *   decision?: 'allow'|'warn'|'block',
+ *   durationMs?: number,
+ *   override?: string|null
  * }} AuditEntryInput
  * @typedef {{
  *   id: string,
@@ -60,7 +76,17 @@ export const SPEC_AUDIT_EVENTS = {
  *   details: string,
  *   filesTouched: string[],
  *   missionClock?: string,
- *   specMeta?: SpecAuditMeta
+ *   specMeta?: SpecAuditMeta,
+ *   hookName?: string,
+ *   adapter?: string,
+ *   agentId?: string|null,
+ *   sessionId?: string|null,
+ *   toolName?: string,
+ *   ruleId?: string|null,
+ *   decision?: 'allow'|'warn'|'block',
+ *   durationMs?: number,
+ *   override?: string|null,
+ *   falsePositive?: FalsePositiveMeta
  * }} AuditLogRecord
  */
 
@@ -70,20 +96,103 @@ export function formatAuditTimestamp(date = new Date(), options = {}) {
 }
 
 /**
- * Appends an audit log entry to both JSON and Markdown representations.
+ * Reads audit log entries from `.agents/audit_log.jsonl` (preferred) or `.agents/audit_log.json`.
+ * Merges false-positive annotations if present.
+ * @param {string} [rootDir]
+ * @returns {AuditLogRecord[]}
+ */
+export function readAuditEntries(rootDir = process.cwd()) {
+  const root = path.resolve(rootDir);
+  const jsonlPath = path.join(root, '.agents', 'audit_log.jsonl');
+  const jsonPath = path.join(root, '.agents', 'audit_log.json');
+  const fpPath = path.join(root, '.agents', 'audit_false_positives.json');
+
+  /** @type {Map<string, AuditLogRecord>} */
+  const byId = new Map();
+
+  if (fs.existsSync(jsonPath)) {
+    try {
+      const legacy = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+      if (Array.isArray(legacy)) {
+        for (const item of legacy) {
+          if (item && item.id) byId.set(String(item.id), item);
+        }
+      }
+    } catch { /* ignore malformed legacy audit_log.json */ }
+  }
+
+  if (fs.existsSync(jsonlPath)) {
+    try {
+      const lines = fs.readFileSync(jsonlPath, 'utf-8').split(/\r?\n/);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (parsed && parsed.id) byId.set(String(parsed.id), parsed);
+        } catch { /* skip partial/corrupted JSONL line */ }
+      }
+    } catch { /* ignore unreadable JSONL */ }
+  }
+
+  if (fs.existsSync(fpPath)) {
+    try {
+      const fpMap = JSON.parse(fs.readFileSync(fpPath, 'utf-8'));
+      if (fpMap && typeof fpMap === 'object') {
+        for (const [id, meta] of Object.entries(fpMap)) {
+          const rec = byId.get(id);
+          if (rec && meta && typeof meta === 'object') {
+            rec.falsePositive = /** @type {FalsePositiveMeta} */ (meta);
+          }
+        }
+      }
+    } catch { /* ignore malformed false positives file */ }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => (a.epochMs || 0) - (b.epochMs || 0));
+}
+
+/**
+ * Marks an audit event ID as a false positive with an explanatory note.
+ * @param {string} eventId
+ * @param {string} [note]
+ * @param {{ rootDir?: string }} [options]
+ * @returns {{ marked: boolean, eventId: string, note: string }}
+ */
+export function markFalsePositive(eventId, note = '', options = {}) {
+  const root = path.resolve(options.rootDir || process.cwd());
+  const fpPath = path.join(root, '.agents', 'audit_false_positives.json');
+  fs.mkdirSync(path.dirname(fpPath), { recursive: true });
+  /** @type {Record<string, FalsePositiveMeta>} */
+  let map = {};
+  if (fs.existsSync(fpPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(fpPath, 'utf-8'));
+      if (parsed && typeof parsed === 'object') map = parsed;
+    } catch { /* reset corrupted map */ }
+  }
+  const cleanNote = String(note || 'Marked as false positive').trim();
+  map[String(eventId)] = { markedAt: new Date().toISOString(), note: cleanNote };
+  fs.writeFileSync(fpPath, JSON.stringify(map, null, 2) + '\n', 'utf-8');
+  return { marked: true, eventId: String(eventId), note: cleanNote };
+}
+
+/**
+ * Appends an audit log entry to JSONL (atomic append), legacy JSON, and Markdown.
  * @param {AuditEntryInput} [entry]
- * @param {ThemeOptions} [options]
+ * @param {ThemeOptions & { legacyJson?: boolean }} [options]
  * @returns {AuditLogRecord}
  */
 export function appendAuditLog(entry = {}, options = {}) {
   const rootDir = options.rootDir ? path.resolve(options.rootDir) : process.cwd();
   const theme = loadThemeConfig({ rootDir, theme: options.theme });
-  const logJson = path.join(rootDir, '.agents', 'audit_log.json');
-  const logMd = path.join(rootDir, '.agents', 'audit_log.md');
+  const agentsDir = path.join(rootDir, '.agents');
+  const logJsonl = path.join(agentsDir, 'audit_log.jsonl');
+  const logJson = path.join(agentsDir, 'audit_log.json');
+  const logMd = path.join(agentsDir, 'audit_log.md');
 
-  const dir = path.dirname(logJson);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+  if (!fs.existsSync(agentsDir)) {
+    fs.mkdirSync(agentsDir, { recursive: true });
   }
 
   const now = new Date();
@@ -101,8 +210,18 @@ export function appendAuditLog(entry = {}, options = {}) {
     healthStatus: entry.healthStatus || 'HEALTHY',
     securityStatus: entry.securityStatus || 'SECURE',
     details: entry.details || '',
-    filesTouched: entry.filesTouched || []
+    filesTouched: Array.isArray(entry.filesTouched) ? entry.filesTouched : []
   };
+
+  if (entry.hookName) fullEntry.hookName = entry.hookName;
+  if (entry.adapter) fullEntry.adapter = entry.adapter;
+  if (entry.agentId !== undefined) fullEntry.agentId = entry.agentId;
+  if (entry.sessionId !== undefined) fullEntry.sessionId = entry.sessionId;
+  if (entry.toolName) fullEntry.toolName = entry.toolName;
+  if (entry.ruleId !== undefined) fullEntry.ruleId = entry.ruleId;
+  if (entry.decision) fullEntry.decision = entry.decision;
+  if (typeof entry.durationMs === 'number') fullEntry.durationMs = Math.round(entry.durationMs * 100) / 100;
+  if (entry.override !== undefined) fullEntry.override = entry.override;
 
   if (theme.mode !== 'standard') {
     fullEntry.missionClock = computeMissionDateCode(now);
@@ -118,17 +237,24 @@ export function appendAuditLog(entry = {}, options = {}) {
     };
   }
 
-  /** @type {AuditLogRecord[]} */
-  let logs = [];
-  if (fs.existsSync(logJson)) {
-    try {
-      logs = JSON.parse(fs.readFileSync(logJson, 'utf-8'));
-    } catch {
-      logs = [];
+  // O(1) atomic append to JSONL
+  fs.appendFileSync(logJsonl, JSON.stringify(fullEntry) + '\n', 'utf-8');
+
+  // Legacy JSON compatibility
+  if (options.legacyJson !== false) {
+    /** @type {AuditLogRecord[]} */
+    let logs = [];
+    if (fs.existsSync(logJson)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(logJson, 'utf-8'));
+        if (Array.isArray(parsed)) logs = parsed;
+      } catch {
+        logs = [];
+      }
     }
+    logs.push(fullEntry);
+    fs.writeFileSync(logJson, JSON.stringify(logs, null, 2), 'utf-8');
   }
-  logs.push(fullEntry);
-  fs.writeFileSync(logJson, JSON.stringify(logs, null, 2), 'utf-8');
 
   const mdHeader = !fs.existsSync(logMd)
     ? `# Agent Governance Audit Log\n\nImmutable ledger of guardrail checks, policy evaluations, and agent handoffs.\n\n---\n\n`
@@ -137,11 +263,14 @@ export function appendAuditLog(entry = {}, options = {}) {
   const specSummary = fullEntry.specMeta
     ? `\n- **Spec Review**: \`${fullEntry.specMeta.specId || 'spec'}\` | Gate: \`${fullEntry.specMeta.gate || '-'}\` | Verdict: \`${fullEntry.specMeta.verdict || '-'}\`${fullEntry.specMeta.reviewerModel ? ` | Reviewer: \`${fullEntry.specMeta.reviewerModel}\` (crossModel=${fullEntry.specMeta.crossModel})` : ''}`
     : '';
+  const runtimeMeta = fullEntry.hookName
+    ? `\n- **Runtime**: hook=\`${fullEntry.hookName}\`${fullEntry.adapter ? ` adapter=\`${fullEntry.adapter}\`` : ''}${fullEntry.ruleId ? ` rule=\`${fullEntry.ruleId}\`` : ''}${fullEntry.decision ? ` decision=\`${fullEntry.decision}\`` : ''}${typeof fullEntry.durationMs === 'number' ? ` (${fullEntry.durationMs}ms)` : ''}`
+    : '';
 
   const mdEntry = `### ${displayTime} — \`${fullEntry.event}\`
 - **From**: \`${fullEntry.from}\` -> **To**: \`${fullEntry.to}\`
 - **Task**: ${fullEntry.mission}
-- **Security**: \`${fullEntry.securityStatus}\` | **Policy Health**: \`${fullEntry.healthStatus}\`${specSummary}
+- **Security**: \`${fullEntry.securityStatus}\` | **Policy Health**: \`${fullEntry.healthStatus}\`${runtimeMeta}${specSummary}
 ${fullEntry.filesTouched.length > 0 ? `- **Files Touched**: ${fullEntry.filesTouched.map(f => `\`${f}\``).join(', ')}` : ''}
 ${fullEntry.details ? `\n> ${fullEntry.details.replace(/\n/g, '\n> ')}\n` : ''}
 ---
@@ -153,7 +282,7 @@ ${fullEntry.details ? `\n> ${fullEntry.details.replace(/\n/g, '\n> ')}\n` : ''}
 
 export const appendLogEntry = appendAuditLog;
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+async function runCli() {
   if (process.argv.includes('--test')) {
     console.log(`${getHookLabel('sim')} ${getHookLabel('audit')}: Running audit log writer self-test...`);
     const tmpDir = fs.mkdtempSync(path.join(process.cwd(), '.tmp-audit-'));
@@ -163,16 +292,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
         from: 'Lead Orchestrator',
         to: 'Security Guardrail',
         event: 'self_test',
-        mission: 'Verify audit log JSON and Markdown ledger',
+        mission: 'Verify audit log JSONL, JSON, and Markdown ledger',
         healthStatus: 'HEALTHY (100%)',
         securityStatus: 'SECURE',
+        hookName: 'audit-log-writer',
+        adapter: 'generic',
+        decision: 'allow',
+        durationMs: 1.2,
         details: 'System bootstrapped with deterministic hooks.',
         filesTouched: ['.agents/hooks.json', '.agents/hooks/audit-log-writer.js']
       }, { rootDir: tmpDir });
 
+      const jsonlOk = fs.existsSync(path.join(tmpDir, '.agents', 'audit_log.jsonl'));
       const jsonOk = fs.existsSync(path.join(tmpDir, '.agents', 'audit_log.json'));
       const mdOk = fs.existsSync(path.join(tmpDir, '.agents', 'audit_log.md'));
-      if (jsonOk && mdOk) {
+      const entries = readAuditEntries(tmpDir);
+      if (jsonlOk && jsonOk && mdOk && entries.length === 1) {
         console.log(`Audit Log recorded entry: ${entry.id} (${entry.timestamp})`);
         console.log('[AUDIT LOG]: Self-test PASSED.');
         exitCode = 0;
@@ -184,4 +319,36 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
     }
     process.exit(exitCode);
   }
+
+  const raw = await readHookStdin(200);
+  if (raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && ('tool_name' in parsed || 'tool' in parsed || 'hook_event_name' in parsed || 'hookEventName' in parsed)) {
+        const event = parseProviderPayload(parsed, { eventType: 'postToolUse' });
+        appendAuditLog({
+          event: 'tool_invocation',
+          mission: `Tool ${event.toolName || event.toolCategory}`,
+          hookName: 'audit-log-writer',
+          adapter: event.adapter,
+          agentId: event.agentId,
+          sessionId: event.sessionId,
+          toolName: event.toolName,
+          decision: 'allow',
+          filesTouched: event.filePaths
+        }, { rootDir: event.cwd });
+        emitProviderResponse({ decision: 'allow', hookName: 'audit-log-writer' }, event);
+      } else {
+        appendAuditLog(parsed, { rootDir: parsed.rootDir || process.cwd() });
+        console.log(JSON.stringify({ recorded: true }));
+        process.exit(0);
+      }
+    } catch {
+      process.exit(0);
+    }
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  runCli();
 }

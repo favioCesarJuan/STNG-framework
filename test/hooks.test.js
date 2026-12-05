@@ -326,9 +326,9 @@ describe('Multi-Provider Matrix & Audit Log Telemetry', () => {
     assert.ok(p.providers.deepseek);
     assert.ok(p.providers.ollama);
 
-    assert.equal(p.providers.gemini.orchestratorModel, 'gemini-2.5-pro');
+    assert.equal(p.providers.gemini.orchestratorModel, 'gemini-3-pro');
     assert.equal(p.providers.gemini.mechanicModel, 'gemini-2.5-flash');
-    assert.equal(p.providers.claude.orchestratorModel, 'claude-3-7-sonnet');
+    assert.equal(p.providers.claude.orchestratorModel, 'claude-sonnet-4-6');
     assert.equal(p.providers.deepseek.orchestratorModel, 'deepseek-reasoner');
   });
 

@@ -58,4 +58,17 @@ In modern AI agent runtimes, **Model Hooks** are executable zero-dependency scri
 - **Behavior**: Inspects skill files for prompt injection overrides, credential harvesting, guardrail bypasses, and C2 exfiltration (`SUSPICIOUS_PATTERNS`), delegating to optional `skillspector` CLI when available (`>= 85` score threshold).
 
 ### `monorepo-cascade-scope.js`
-- **Behavior**: Discovers workspace package dependencies from `package.json` DAG to calculate downstream impacted apps cleanly.
+- **Behavior**: Discovers `pnpm-workspace.yaml` / `package.json#workspaces`, `tsconfig.json` project references, and `.agents/policy.json#cascade.customEdges`, resolving nested workspaces via longest-prefix match and propagating root global config blast radius (`--staged`, `--base=<ref>`, `--json`, `--turbo-filters`).
+
+### `git-commit-guard.js` (`preToolUse`, `commit-msg`, `post-commit`)
+- **Behavior**: Enforces Conventional Commits across all 11 Angular types (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style`, `build`, `ci`, `chore`, `revert`), breaking changes, and anti-vague/mixed checks, and records `.agents/daily-log/YYYY-MM-DD.md`.
+
+### `app-store-compliance-guard.js` (`preToolUse` & Audit, `when: "mobile"`)
+- **Behavior**: Guards mobile App Store & Google Play submit/build commands (`eas`, `fastlane`, `xcodebuild`, `gradlew`, `flutter`, `cap`) and audits privacy manifests, account deletion, purpose strings, and readiness attestations.
+
+### `pre-commit-style-guard.js` (`preToolUse` & `pre-commit`, `when: "ui"`)
+- **Behavior**: Checks staged UI/CSS files against Strict Styling Governance and the 20 Anti-AI-Slop signals, respecting `.agents/policy.json` overrides, `SHIELD_RIGIDITY`, and `stng-disable-next-line` suppressions.
+
+### Unified Hook Runtime (`.agents/hooks/runtime/`)
+- **`dispatcher.js` / `adapters.js` / `event-schema.js` / `adapter-config-generator.js`**: Normalizes `claude`, `gemini`, `cursor`, `antigravity`, and `generic` hook events into a single fail-closed pipeline with automatic JSONL audit telemetry.
+- **`shell-analyzer.js` / `policy-loader.js` / `node-cve-baseline.js`**: Provides POSIX shell lexing, adaptive `.agents/policy.json` profiles, and unified Node.js CVE/greenfield checks.

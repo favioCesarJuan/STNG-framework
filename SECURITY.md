@@ -10,7 +10,7 @@ Only the latest release on the `main` branch receives active security updates an
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 2.0.x   | :white_check_mark: |
+| 2.x     | :white_check_mark: |
 | < 2.0.0 | :x:                |
 
 ---

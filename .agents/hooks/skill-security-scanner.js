@@ -15,7 +15,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { getHookLabel } from './theme-loader.js';
+import { readHookStdin, parseProviderPayload, emitProviderResponse } from './runtime/adapters.js';
 
 const scannerLabel = () => getHookLabel('scanner');
 const simLabel = () => getHookLabel('sim');
@@ -138,7 +140,7 @@ export function verifySkillIntegrity(targetPath, options = {}) {
 
 export const auditWithSkillSpector = verifySkillIntegrity;
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+async function runCli() {
   if (process.argv.includes('--test')) {
     console.log(`${simLabel()} ${scannerLabel()}: Running skill security scanner self-test...`);
 
@@ -198,33 +200,67 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
     } else {
       process.exit(1);
     }
-  } else {
-    const target = process.argv[2];
-    if (!target) {
-      console.error('Usage: node skill-security-scanner.js <path-to-skill> [--min-score=85]');
-      process.exit(1);
-    }
+    return;
+  }
 
-    const scoreArg = process.argv.find(a => a.startsWith('--min-score='));
-    const minScore = scoreArg ? parseInt(scoreArg.split('=')[1], 10) : 85;
-
-    console.log(`${scannerLabel()}: Auditing target skill at: ${target}`);
-    const result = verifySkillIntegrity(target, { minScore });
-
-    console.log(`Engine: ${result.engine} | Score: ${result.score}/100 | Min Required: ${minScore}`);
-    if (result.findings && result.findings.length > 0) {
-      console.log(`Findings detected (${result.findings.length}):`);
-      for (const f of result.findings) {
-        console.log(`  - [${f.risk || 'WARN'}] ${f.label || f.message || JSON.stringify(f)} in ${f.file || target}`);
+  const target = process.argv[2];
+  if (!target && !process.stdin.isTTY) {
+    const raw = (await readHookStdin(250)).trim();
+    if (raw) {
+      let parsed = {};
+      try {
+        parsed = JSON.parse(raw);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`${scannerLabel()}: Invalid hook payload JSON (fail-closed): ${message}`);
+        process.exit(1);
       }
-    }
-
-    if (result.passed) {
-      console.log(`${scannerLabel()}: Skill passed security evaluation. STATUS: GREEN`);
-      process.exit(0);
-    } else {
-      console.error(`${scannerLabel()}: Skill security evaluation FAILED. Score ${result.score} < ${minScore} or critical findings present. STATUS: RED`);
-      process.exit(1);
+      const event = parseProviderPayload(parsed, { eventType: 'preSkillInvocation' });
+      const scanTarget = event.skillPath || event.filePaths[0];
+      if (!scanTarget) {
+        emitProviderResponse({ decision: 'allow', hookName: 'skill-security-scanner' }, event);
+        return;
+      }
+      const res = verifySkillIntegrity(scanTarget, { minScore: 85 });
+      emitProviderResponse({
+        decision: res.passed && res.score >= 85 ? 'allow' : 'block',
+        hookName: 'skill-security-scanner',
+        ruleId: res.passed ? undefined : 'SKILL_SECURITY_VIOLATION',
+        reason: res.passed ? undefined : `${scannerLabel()}: Skill '${scanTarget}' failed integrity check (${res.score}/100).`,
+        findings: res.findings
+      }, event);
+      return;
     }
   }
+
+  if (!target) {
+    console.error('Usage: node skill-security-scanner.js <path-to-skill> [--min-score=85]');
+    process.exit(1);
+  }
+
+  const scoreArg = process.argv.find(a => a.startsWith('--min-score='));
+  const minScore = scoreArg ? parseInt(scoreArg.split('=')[1], 10) : 85;
+
+  console.log(`${scannerLabel()}: Auditing target skill at: ${target}`);
+  const result = verifySkillIntegrity(target, { minScore });
+
+  console.log(`Engine: ${result.engine} | Score: ${result.score}/100 | Min Required: ${minScore}`);
+  if (result.findings && result.findings.length > 0) {
+    console.log(`Findings detected (${result.findings.length}):`);
+    for (const f of result.findings) {
+      console.log(`  - [${f.risk || 'WARN'}] ${f.label || f.message || JSON.stringify(f)} in ${f.file || target}`);
+    }
+  }
+
+  if (result.passed) {
+    console.log(`${scannerLabel()}: Skill passed security evaluation. STATUS: GREEN`);
+    process.exit(0);
+  } else {
+    console.error(`${scannerLabel()}: Skill security evaluation FAILED. Score ${result.score} < ${minScore} or critical findings present. STATUS: RED`);
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  runCli();
 }

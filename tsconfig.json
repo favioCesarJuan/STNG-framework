@@ -16,7 +16,7 @@
     "index.js",
     "bin/**/*.js",
     "scripts/**/*.js",
-    ".agents/hooks/*.js",
+    ".agents/hooks/**/*.js",
     "examples/**/*.js",
     "test/**/*.js",
     "types/**/*.d.ts"
