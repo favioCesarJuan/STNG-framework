@@ -1,6 +1,6 @@
 # STNG-framework Operational Manual
 
-> **Structured Tactical Node Governance (`stng-governance-core` v2.5.0)** — Zero-dependency deterministic Agent Governance Runtime for Node.js `>=18.0.0`.
+> **Structured Tactical Node Governance (`stng-governance-core` v2.6.0)** — Zero-dependency deterministic Agent Governance Runtime for Node.js `>=18.0.0`.
 
 ---
 

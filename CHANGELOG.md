@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.6.0] - 2026-12-05
+
+### Added
+- **SHA-256 Update Integrity Verification (`.agents/hooks/runtime/update-verifier.js`, `scripts/generate-integrity-manifest.js`)**: Computes and verifies SHA-256 checksums for all `.agents/` governance assets via `.agents/integrity-manifest.json`, with `pinnedTag` support in `.agents/framework-lock.json`.
+- **Core Runtime vs. Opt-In Policy Packs**: Default profiles (`minimal`, `node-backend`, `polyglot`) run the Core Runtime only; `ui-style`, `legal-advisory` (static heuristics, not legal certification), and `mobile-store` are opt-in via `packs` in `.agents/policy.json` or `--packs` in `stng init`.
+- **Zero Self-Warnings Enforcement (`scripts/self-audit.js`, `pnpm run self:audit`)**: Enforces 0 errors and 0 KISS/policy warnings across all 34 STNG runtime files; refactored `bin/stng.js` (`bin/lib/*`), `monorepo-cascade-scope.js` (`runtime/workspace-discovery.js`), `pre-commit-style-guard.js` (`runtime/style-slop-rules.js`), `post-edit-policy-check.js` (`runtime/kiss-analyzer.js`), and `app-store-compliance-guard.js` (`runtime/app-store-rules.js`).
+- **Live CLI Verification Harness (`scripts/verify-live-cli.sh`)**: Checks installed `claude`/`gemini`/`cursor` binaries and validates strict JSON `stdout` contracts across all 5 adapters.
+
+### Changed
+- **Official Provider Hook Contracts (`runtime/adapters.js`, `runtime/adapter-config-generator.js`)**: Aligned Claude Code (`exit 0` + `hookSpecificOutput.permissionDecision` / `PostToolUse` `{ decision: "block" }`), Gemini CLI (`exit 0` pure JSON `stdout` + `matcher: "startup"`), and Cursor (`failClosed: true`, snake_case `user_message`/`agent_message`, side-effect `afterFileEdit`).
+- **Safe Update Default**: Changed `AUTO_UPDATE_MODE` default from `auto` to `notify` so updates never overwrite target repos silently unless explicitly opted in.
+- **Verified Model Reference Catalog (`config/models.config.json`, `config/providers.json`)**: Updated to verified Dec 2026 IDs (`gemini-4-carbon`, `gemini-3.8-flash`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `gpt-6.2-sol`, `gpt-6-luna`).
+
+---
+
 ## [2.5.0] - 2026-12-04
 
 ### Added

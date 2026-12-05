@@ -44,7 +44,8 @@ It addresses four primary failure modes of modern coding agents:
 2. **Public-Domain Dual Themes + Private Local Extensibility**: Functional corporate naming (`standard`), optional maritime roles (`naval`), or gitignored private themes (`local`) loaded dynamically via `.agents/hooks/theme-loader.js`.
 3. **Impact Scoping**: Knowledge graph dependency resolution via `monorepo-cascade-scope.js`.
 4. **Token Economics**: Asymmetric routing, lazy-loaded canonical skills, English internal reasoning core, and stateless Lower-Deck quarantine.
-5. **Audited Lifecycle**: Continuous security scanning (`skill-security-scanner.js`), Node CVE baselines (Node 18–24), and Semgrep SAST.
+5. **Audited Lifecycle & Modular Governance**: Continuous security scanning (`skill-security-scanner.js`), Node CVE baselines (Node 18–24), Semgrep SAST, SHA-256 integrity manifest verification (`.agents/integrity-manifest.json`), and strict separation between **Core Runtime** hooks (always active) and **Opt-In Policy Packs** (`ui-style`, `legal-advisory`, `mobile-store` via `.agents/policy.json#packs`).
+6. **Self-Governance (`self:audit`)**: Every STNG runtime hook and script must pass `node scripts/self-audit.js` with `0` errors and `0` warnings.
 
 ---
 
