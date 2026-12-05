@@ -106,19 +106,17 @@ export function detectMobileAppTargets(rootDir = process.cwd()) {
     const pDir = path.join(root, parent);
     if (!fs.existsSync(pDir) || !fs.statSync(pDir).isDirectory()) continue;
     for (const ent of fs.readdirSync(pDir, { withFileTypes: true })) {
-      if (ent.isDirectory() && !SKIP_DIRS.has(ent.name)) {
-        const hit = inspectMobileDirectory(path.join(pDir, ent.name), `${parent}/${ent.name}`);
-        if (hit) targets.push(hit);
-      }
+      if (!ent.isDirectory() || SKIP_DIRS.has(ent.name)) continue;
+      const hit = inspectMobileDirectory(path.join(pDir, ent.name), `${parent}/${ent.name}`);
+      if (hit) targets.push(hit);
     }
   }
   const rootTarget = inspectMobileDirectory(root, '.');
-  if (rootTarget) {
-    const rootPkg = readJsonSafe(path.join(root, 'package.json'));
-    const rootDeps = { ...(rootPkg?.dependencies || {}), ...(rootPkg?.devDependencies || {}) };
-    const isRealRoot = 'expo' in rootDeps || 'react-native' in rootDeps || rootTarget.hasNativeIos || rootTarget.hasNativeAndroid || rootTarget.framework === 'Flutter' || rootTarget.framework === 'Capacitor';
-    if (targets.length === 0 || isRealRoot) targets.push(rootTarget);
-  }
+  if (!rootTarget) return targets;
+  const rootPkg = readJsonSafe(path.join(root, 'package.json'));
+  const rootDeps = { ...(rootPkg?.dependencies || {}), ...(rootPkg?.devDependencies || {}) };
+  const isRealRoot = 'expo' in rootDeps || 'react-native' in rootDeps || rootTarget.hasNativeIos || rootTarget.hasNativeAndroid || rootTarget.framework === 'Flutter' || rootTarget.framework === 'Capacitor';
+  if (targets.length === 0 || isRealRoot) targets.push(rootTarget);
   return targets;
 }
 

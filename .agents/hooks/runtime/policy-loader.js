@@ -285,20 +285,17 @@ export function parseInlineSuppressions(content = '') {
     if (nextMatch) {
       const rules = nextMatch[1].split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
       const reason = (nextMatch[2] || 'suppressed inline').trim();
-      if (rules.length > 0) {
-        suppressions.push({ line: i + 2, rules, reason, scope: 'next-line' });
-      }
+      if (rules.length === 0) continue;
+      suppressions.push({ line: i + 2, rules, reason, scope: 'next-line' });
       continue;
     }
 
     const blockMatch = line.match(/(?:\/\/|\/\*|#|<!--)\s*stng-disable\s+([A-Za-z0-9_,\s-]+?)(?:\s+--\s*(.+?))?(?:\s*\*\/|\s*-->)?\s*$/);
-    if (blockMatch && !line.includes('stng-disable-next-line')) {
-      const rules = blockMatch[1].split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
-      const reason = (blockMatch[2] || 'file/block suppression').trim();
-      if (rules.length > 0) {
-        suppressions.push({ line: i + 1, rules, reason, scope: 'block' });
-      }
-    }
+    if (!blockMatch || line.includes('stng-disable-next-line')) continue;
+    const rules = blockMatch[1].split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    if (rules.length === 0) continue;
+    const reason = (blockMatch[2] || 'file/block suppression').trim();
+    suppressions.push({ line: i + 1, rules, reason, scope: 'block' });
   }
 
   return suppressions;

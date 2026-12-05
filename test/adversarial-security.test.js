@@ -66,7 +66,12 @@ describe('Adversarial Path, Symlink, Workspace Boundary & Anti-Tampering', () =>
     assert.equal(evaluateSecurity({ tool_name: 'Write', tool_input: { file_path: '/etc/shadow' } }).allowed, false);
     assert.equal(evaluateSecurity({ tool_name: 'Edit', tool_input: { file_path: '~/.aws/credentials' } }).allowed, false);
     assert.equal(evaluateSecurity({ tool_name: 'MultiEdit', tool_input: { edits: [{ file_path: '.git/hooks/pre-commit' }] } }).allowed, false);
-    assert.equal(evaluateSecurity({ tool_name: 'Write', tool_input: { file_path: '../../../../../../../../../../etc/passwd' } }).allowed, false);
+    const traversalVerdict = evaluateSecurity(
+      { tool_name: 'Write', tool_input: { file_path: '../../../../etc/passwd' } },
+      { rootDir: '/workspace/app' }
+    );
+    assert.equal(traversalVerdict.allowed, false);
+    assert.equal(traversalVerdict.ruleId, 'PATH_PROTECTED_SYSTEM');
   });
 
   it('detects symlink and dangling-symlink escapes to /etc/shadow', () => {

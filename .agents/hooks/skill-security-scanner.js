@@ -53,13 +53,12 @@ export function scanSkillSecurity(targetPath) {
     try {
       const content = fs.readFileSync(filePath, 'utf-8');
       for (const rule of SUSPICIOUS_PATTERNS) {
-        if (rule.pattern.test(content)) {
-          findings.push({
-            file: filePath,
-            risk: rule.risk,
-            label: rule.label
-          });
-        }
+        if (!rule.pattern.test(content)) continue;
+        findings.push({
+          file: filePath,
+          risk: rule.risk,
+          label: rule.label
+        });
       }
     } catch { /* fallback: unreadable skill file skipped */ }
   }
@@ -68,16 +67,15 @@ export function scanSkillSecurity(targetPath) {
     return { passed: false, findings: [{ file: targetPath, risk: 'HIGH', label: 'Target file or directory not found' }] };
   }
 
-  if (fs.statSync(targetPath).isDirectory()) {
+  if (!fs.statSync(targetPath).isDirectory()) {
+    scanFile(targetPath);
+  } else {
     const files = fs.readdirSync(targetPath, { recursive: true });
     for (const f of files) {
       const full = path.join(targetPath, f.toString());
-      if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-        scanFile(full);
-      }
+      if (!fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
+      scanFile(full);
     }
-  } else {
-    scanFile(targetPath);
   }
 
   const highRisks = findings.filter(f => f.risk === 'HIGH');
@@ -90,6 +88,34 @@ export function scanSkillSecurity(targetPath) {
 export const auditSkillPath = scanSkillSecurity;
 
 /**
+ * @param {string} targetPath
+ * @param {number} minScore
+ * @returns {SkillIntegrityResult | null}
+ */
+function runSkillSpectorScan(targetPath, minScore) {
+  const spectorCheck = spawnSync('which', ['skillspector'], { encoding: 'utf-8' });
+  if (spectorCheck.status !== 0) return null;
+
+  const run = spawnSync('skillspector', ['scan', targetPath, '--format', 'json', '--min-score', String(minScore)], {
+    encoding: 'utf-8',
+    timeout: 15000
+  });
+  if (run.status !== 0) return null;
+
+  try {
+    const parsed = JSON.parse(run.stdout || '{}');
+    const score = typeof parsed.score === 'number' ? parsed.score : 100;
+    return {
+      passed: score >= minScore,
+      score,
+      engine: 'NVIDIA SkillSpector',
+      findings: parsed.findings || []
+    };
+  } catch { /* fallback: unparseable skillspector JSON output */ }
+  return null;
+}
+
+/**
  * Executes deep inspection using optional NVIDIA SkillSpector CLI if installed,
  * or falls back to the built-in deterministic security scanner.
  * @param {string} targetPath
@@ -98,29 +124,8 @@ export const auditSkillPath = scanSkillSecurity;
  */
 export function verifySkillIntegrity(targetPath, options = {}) {
   const minScore = options.minScore || 85;
-
-  const spectorCheck = spawnSync('which', ['skillspector'], { encoding: 'utf-8' });
-  const hasSkillSpector = spectorCheck.status === 0;
-
-  if (hasSkillSpector) {
-    const run = spawnSync('skillspector', ['scan', targetPath, '--format', 'json', '--min-score', String(minScore)], {
-      encoding: 'utf-8',
-      timeout: 15000
-    });
-
-    if (run.status === 0) {
-      try {
-        const parsed = JSON.parse(run.stdout || '{}');
-        const score = typeof parsed.score === 'number' ? parsed.score : 100;
-        return {
-          passed: score >= minScore,
-          score,
-          engine: 'NVIDIA SkillSpector',
-          findings: parsed.findings || []
-        };
-      } catch { /* fallback: unparseable skillspector JSON output */ }
-    }
-  }
+  const spectorResult = runSkillSpectorScan(targetPath, minScore);
+  if (spectorResult) return spectorResult;
 
   const nativeResult = scanSkillSecurity(targetPath);
   let computedScore = 100;

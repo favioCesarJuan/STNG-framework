@@ -94,10 +94,9 @@ export function calculateCascadeReport(changedFiles = [], rootDir = process.cwd(
         continue;
       }
       const match = sortedDirs.find(([relDir]) => normalized === relDir || normalized.startsWith(relDir + '/'));
-      if (match) {
-        direct.add(match[0]);
-        expandTransitiveDependents(match[1], topology, direct, transitive);
-      }
+      if (!match) continue;
+      direct.add(match[0]);
+      expandTransitiveDependents(match[1], topology, direct, transitive);
     }
   }
 
