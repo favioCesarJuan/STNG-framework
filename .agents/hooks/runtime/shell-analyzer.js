@@ -85,6 +85,63 @@ export function tokenizeShell(input = '') {
 }
 
 /**
+ * Extracts redirection targets and strips transparent wrappers from a single command segment.
+ * @param {string[]} seg
+ * @param {string[]} redirectionTargets
+ * @param {string[]} subCommands
+ * @returns {string[] | null}
+ */
+function normalizeSegment(seg, redirectionTargets, subCommands) {
+  /** @type {string[]} */
+  const cleaned = [];
+  for (let i = 0; i < seg.length; i++) {
+    const tok = seg[i];
+    if ((tok === '>' || tok === '>>') && i + 1 < seg.length) {
+      redirectionTargets.push(seg[i + 1]);
+      i++;
+      continue;
+    }
+    if (/^(?:1|2)?>>?.+/.test(tok)) {
+      redirectionTargets.push(tok.replace(/^(?:1|2)?>>?/, ''));
+      continue;
+    }
+    cleaned.push(tok);
+  }
+
+  let idx = 0;
+  while (idx < cleaned.length) {
+    const base = path.posix.basename(cleaned[idx]);
+    if (base === 'env') {
+      idx++;
+      while (idx < cleaned.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(cleaned[idx]) || cleaned[idx].startsWith('-'))) idx++;
+      continue;
+    }
+    if (TRANSPARENT_WRAPPERS.has(base)) {
+      idx++;
+      while (idx < cleaned.length && cleaned[idx].startsWith('-')) idx++;
+      continue;
+    }
+    break;
+  }
+
+  const cmdTokens = cleaned.slice(idx);
+  if (cmdTokens.length === 0) return null;
+  cmdTokens[0] = path.posix.basename(cmdTokens[0]);
+
+  if (SHELL_INTERPRETERS.has(cmdTokens[0])) {
+    const cIdx = cmdTokens.findIndex((t, ti) => ti > 0 && /^-[a-zA-Z]*c$/.test(t));
+    if (cIdx !== -1 && cmdTokens[cIdx + 1]) subCommands.push(cmdTokens[cIdx + 1]);
+  } else if (cmdTokens[0] === 'eval' && cmdTokens[1]) {
+    subCommands.push(cmdTokens.slice(1).join(' '));
+  } else if (cmdTokens[0] === 'tee') {
+    for (let k = 1; k < cmdTokens.length; k++) {
+      if (!cmdTokens[k].startsWith('-')) redirectionTargets.push(cmdTokens[k]);
+    }
+  }
+  return cmdTokens;
+}
+
+/**
  * Splits a command string into pipeline/chain segments and extracts nested subshell scripts.
  * @param {string} command
  * @returns {{ segments: string[], normalizedCommands: string[][], redirectionTargets: string[], subCommands: string[] }}
@@ -93,34 +150,26 @@ export function analyzeShellCommand(command = '') {
   const raw = String(command || '');
   /** @type {string[]} */
   const subCommands = [];
-
-  // Extract $(...) and backtick substitutions
-  const cmdSubRe = /\$\(([^)]+)\)|`([^`]+)`/g;
   let subMatch;
+
+  const cmdSubRe = /\$\(([^)]+)\)|`([^`]+)`/g;
   while ((subMatch = cmdSubRe.exec(raw)) !== null) {
     const inner = (subMatch[1] || subMatch[2] || '').trim();
     if (inner) subCommands.push(inner);
   }
-
-  // Extract process substitution <(cmd)
   const procSubRe = /<\(\s*([^)]+)\)/g;
   while ((subMatch = procSubRe.exec(raw)) !== null) {
     const inner = (subMatch[1] || '').trim();
     if (inner) subCommands.push(inner);
   }
 
-  const tokens = tokenizeShell(raw);
   /** @type {string[][]} */
   const rawSegments = [];
   /** @type {string[]} */
   let cur = [];
-
-  for (const tok of tokens) {
+  for (const tok of tokenizeShell(raw)) {
     if (tok === '&&' || tok === '||' || tok === ';' || tok === '|') {
-      if (cur.length > 0) {
-        rawSegments.push(cur);
-        cur = [];
-      }
+      if (cur.length > 0) { rawSegments.push(cur); cur = []; }
     } else {
       cur.push(tok);
     }
@@ -131,62 +180,9 @@ export function analyzeShellCommand(command = '') {
   const normalizedCommands = [];
   /** @type {string[]} */
   const redirectionTargets = [];
-
   for (const seg of rawSegments) {
-    /** @type {string[]} */
-    const cleaned = [];
-    for (let i = 0; i < seg.length; i++) {
-      const tok = seg[i];
-      if ((tok === '>' || tok === '>>') && i + 1 < seg.length) {
-        redirectionTargets.push(seg[i + 1]);
-        i++;
-        continue;
-      }
-      if (/^(?:1|2)?>>?.+/.test(tok)) {
-        redirectionTargets.push(tok.replace(/^(?:1|2)?>>?/, ''));
-        continue;
-      }
-      cleaned.push(tok);
-    }
-
-    // Strip transparent wrappers (sudo, env VAR=val, /bin/rm -> rm)
-    let idx = 0;
-    while (idx < cleaned.length) {
-      const base = path.posix.basename(cleaned[idx]);
-      if (base === 'env') {
-        idx++;
-        while (idx < cleaned.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(cleaned[idx]) || cleaned[idx].startsWith('-'))) {
-          idx++;
-        }
-        continue;
-      }
-      if (TRANSPARENT_WRAPPERS.has(base)) {
-        idx++;
-        while (idx < cleaned.length && cleaned[idx].startsWith('-')) idx++;
-        continue;
-      }
-      break;
-    }
-
-    const cmdTokens = cleaned.slice(idx);
-    if (cmdTokens.length > 0) {
-      cmdTokens[0] = path.posix.basename(cmdTokens[0]);
-      normalizedCommands.push(cmdTokens);
-
-      // Extract `sh -c "..."`, `bash -lc "..."`, `eval "..."`
-      if (SHELL_INTERPRETERS.has(cmdTokens[0])) {
-        const cIdx = cmdTokens.findIndex((t, ti) => ti > 0 && /^-[a-zA-Z]*c$/.test(t));
-        if (cIdx !== -1 && cmdTokens[cIdx + 1]) {
-          subCommands.push(cmdTokens[cIdx + 1]);
-        }
-      } else if (cmdTokens[0] === 'eval' && cmdTokens[1]) {
-        subCommands.push(cmdTokens.slice(1).join(' '));
-      } else if (cmdTokens[0] === 'tee') {
-        for (let k = 1; k < cmdTokens.length; k++) {
-          if (!cmdTokens[k].startsWith('-')) redirectionTargets.push(cmdTokens[k]);
-        }
-      }
-    }
+    const cmdTokens = normalizeSegment(seg, redirectionTargets, subCommands);
+    if (cmdTokens) normalizedCommands.push(cmdTokens);
   }
 
   return {

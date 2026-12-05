@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { evaluateSecurity } from '../.agents/hooks/pre-tool-shell-guard.js';
 import { verifySkillIntegrity } from '../.agents/hooks/skill-security-scanner.js';
 import { auditNodeRuntime } from './node-runtime-cve-check.js';
+import { verifyIntegrityManifest } from '../.agents/hooks/runtime/update-verifier.js';
 import {
   mergeHooksJson,
   hasMobileAppSurface,
@@ -64,105 +65,70 @@ export function getInstalledVersion(targetDir) {
   return '1.0.0';
 }
 
+/** @param {string} quarantinedDir @returns {import('../types/index.d.ts').SecurityGateOutcome} */
+function runStage1ShellScan(quarantinedDir) {
+  try {
+    for (const f of fs.readdirSync(quarantinedDir, { recursive: true })) {
+      const rel = f.toString();
+      const full = path.join(quarantinedDir, rel);
+      if (rel.startsWith('node_modules/') || rel.startsWith('.git/') || rel.startsWith('test/') || rel.startsWith('examples/') || rel.endsWith('pre-tool-shell-guard.js') || rel.endsWith('shell-analyzer.js')) continue;
+      if (fs.existsSync(full) && fs.statSync(full).isFile() && (full.endsWith('.js') || full.endsWith('.sh'))) {
+        const content = fs.readFileSync(full, 'utf-8');
+        const scanContent = full.endsWith('.sh') ? content.split(/\r?\n/).filter(l => !l.trim().startsWith('#')).join('\n') : content;
+        const verdict = evaluateSecurity({ tool: 'run_command', args: { CommandLine: scanContent } });
+        if (!verdict.allowed) return { gate: 'Pre-Tool Shell & Path Guard', passed: false, details: verdict.reason || 'Blocked by pre-tool security guard.' };
+      }
+    }
+    return { gate: 'Pre-Tool Shell & Path Guard', passed: true, details: 'All command patterns and file paths nominal.' };
+  } catch (err) {
+    return { gate: 'Pre-Tool Shell & Path Guard', passed: false, details: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** @param {string} quarantinedDir @returns {import('../types/index.d.ts').SecurityGateOutcome} */
+function runStage2Semgrep(quarantinedDir) {
+  const semgrepRule = fs.existsSync(path.join(quarantinedDir, '.semgrep.yml')) ? path.join(quarantinedDir, '.semgrep.yml') : path.join(quarantinedDir, '.agents/rules/semgrep-governance.yml');
+  const hasSemgrep = spawnSync('which', ['semgrep'], { encoding: 'utf-8' }).status === 0;
+  if (!hasSemgrep || !fs.existsSync(semgrepRule)) return { gate: 'Semgrep AST Code Analysis', passed: true, details: 'Semgrep CLI not detected locally; skipped external AST scan.' };
+  const semRun = spawnSync('semgrep', ['scan', '--config', semgrepRule, '--error', '--disable-version-check', '--metrics=off', quarantinedDir], { encoding: 'utf-8', timeout: 15000 });
+  return semRun.status === 0
+    ? { gate: 'Semgrep AST Code Analysis', passed: true, details: 'Semgrep AST verified: 0 blocking findings.' }
+    : { gate: 'Semgrep AST Code Analysis', passed: false, details: semRun.stderr || semRun.stdout || 'Semgrep identified blocking violations.' };
+}
+
+/** @param {string} quarantinedDir @returns {import('../types/index.d.ts').SecurityGateOutcome} */
+function runStage3SkillScan(quarantinedDir) {
+  const skillsDir = path.join(quarantinedDir, '.agents/skills');
+  if (!fs.existsSync(skillsDir)) return { gate: 'Skill Security & Integrity Scanner', passed: true, details: 'All canonical skills verified.' };
+  for (const d of fs.readdirSync(skillsDir)) {
+    const skillPath = path.join(skillsDir, d);
+    if (fs.existsSync(skillPath) && fs.statSync(skillPath).isDirectory()) {
+      const spector = verifySkillIntegrity(skillPath, { minScore: 85 });
+      if (!spector.passed || spector.score < 85) return { gate: 'Skill Security & Integrity Scanner', passed: false, details: `Skill '${d}' failed security score (${spector.score}/100 < 85)` };
+    }
+  }
+  return { gate: 'Skill Security & Integrity Scanner', passed: true, details: 'All canonical skills verified.' };
+}
+
 /**
- * Evaluates a quarantined update candidate against the 4 security gates.
+ * Evaluates a quarantined update candidate against the 4 verification stages.
  * @param {string} quarantinedDir
  * @returns {Promise<{ passed: boolean, gateResults: import('../types/index.d.ts').SecurityGateOutcome[] }>}
  */
 export async function runQuadrupleSecurityGate(quarantinedDir) {
   /** @type {import('../types/index.d.ts').SecurityGateOutcome[]} */
   const gateResults = [];
-
-  // Gate 1: Shell & Path Guard
-  let gate1Passed = true;
-  let gate1Details = 'All command patterns and file paths nominal.';
-  try {
-    const files = fs.readdirSync(quarantinedDir, { recursive: true });
-    for (const f of files) {
-      const rel = f.toString();
-      const full = path.join(quarantinedDir, rel);
-      // Skip dependencies, VCS, self-test fixtures, and test suites that intentionally contain attack patterns
-      if (
-        rel.startsWith('node_modules/') ||
-        rel.startsWith('.git/') ||
-        rel.startsWith('test/') ||
-        rel.startsWith('examples/') ||
-        rel.endsWith('pre-tool-shell-guard.js') ||
-        rel.endsWith('shell-analyzer.js')
-      ) continue;
-      if (fs.existsSync(full) && fs.statSync(full).isFile() && (full.endsWith('.js') || full.endsWith('.sh'))) {
-        const content = fs.readFileSync(full, 'utf-8');
-        const scanContent = full.endsWith('.sh')
-          ? content.split(/\r?\n/).filter(l => !l.trim().startsWith('#')).join('\n')
-          : content;
-        const verdict = evaluateSecurity({ tool: 'run_command', args: { CommandLine: scanContent } });
-        if (!verdict.allowed) {
-          gate1Passed = false;
-          gate1Details = verdict.reason || 'Blocked by pre-tool security guard.';
-          break;
-        }
-      }
-    }
-  } catch (err) {
-    gate1Passed = false;
-    gate1Details = err instanceof Error ? err.message : String(err);
+  if (fs.existsSync(path.join(quarantinedDir, '.agents', 'integrity-manifest.json'))) {
+    const manifestCheck = verifyIntegrityManifest(quarantinedDir);
+    gateResults.push({ gate: 'SHA-256 Integrity Manifest', passed: manifestCheck.passed, details: manifestCheck.passed ? `Verified ${manifestCheck.checked} file checksums.` : (manifestCheck.reason || 'Manifest mismatch.') });
+    if (!manifestCheck.passed) return { passed: false, gateResults };
   }
-  gateResults.push({ gate: 'Pre-Tool Shell & Path Guard', passed: gate1Passed, details: gate1Details });
-
-  // Gate 2: Semgrep AST Static Analysis
-  let gate2Passed = true;
-  let gate2Details = 'Semgrep AST rules evaluated.';
-  const semgrepRule = fs.existsSync(path.join(quarantinedDir, '.semgrep.yml'))
-    ? path.join(quarantinedDir, '.semgrep.yml')
-    : path.join(quarantinedDir, '.agents/rules/semgrep-governance.yml');
-  const hasSemgrep = spawnSync('which', ['semgrep'], { encoding: 'utf-8' }).status === 0;
-
-  if (hasSemgrep && fs.existsSync(semgrepRule)) {
-    const semRun = spawnSync('semgrep', ['scan', '--config', semgrepRule, '--error', '--disable-version-check', '--metrics=off', quarantinedDir], {
-      encoding: 'utf-8',
-      timeout: 15000
-    });
-    if (semRun.status !== 0) {
-      gate2Passed = false;
-      gate2Details = semRun.stderr || semRun.stdout || 'Semgrep identified blocking violations.';
-    } else {
-      gate2Details = 'Semgrep AST verified: 0 blocking findings.';
-    }
-  } else {
-    gate2Details = 'Semgrep CLI not detected locally; skipped external AST scan.';
-  }
-  gateResults.push({ gate: 'Semgrep AST Code Analysis', passed: gate2Passed, details: gate2Details });
-
-  // Gate 3: Skill Security Scanner
-  let gate3Passed = true;
-  let gate3Details = 'All canonical skills verified.';
-  const skillsDir = path.join(quarantinedDir, '.agents/skills');
-  if (fs.existsSync(skillsDir)) {
-    const dirs = fs.readdirSync(skillsDir);
-    for (const d of dirs) {
-      const skillPath = path.join(skillsDir, d);
-      if (fs.existsSync(skillPath) && fs.statSync(skillPath).isDirectory()) {
-        const spector = verifySkillIntegrity(skillPath, { minScore: 85 });
-        if (!spector.passed || spector.score < 85) {
-          gate3Passed = false;
-          gate3Details = `Skill '${d}' failed security score (${spector.score}/100 < 85)`;
-          break;
-        }
-      }
-    }
-  }
-  gateResults.push({ gate: 'Skill Security & Integrity Scanner', passed: gate3Passed, details: gate3Details });
-
-  // Gate 4: Node.js Runtime CVE Baseline
+  gateResults.push(runStage1ShellScan(quarantinedDir));
+  gateResults.push(runStage2Semgrep(quarantinedDir));
+  gateResults.push(runStage3SkillScan(quarantinedDir));
   const nodeAudit = await auditNodeRuntime();
-  const gate4Passed = nodeAudit.ok;
-  const gate4Details = nodeAudit.ok
-    ? `Host Node.js runtime (${nodeAudit.currentVersion}) verified secure.`
-    : nodeAudit.findings.join('; ');
-  gateResults.push({ gate: 'Node.js Runtime CVE Baseline', passed: gate4Passed, details: gate4Details });
-
-  const allPassed = gateResults.every(g => g.passed);
-  return { passed: allPassed, gateResults };
+  gateResults.push({ gate: 'Node.js Runtime CVE Baseline', passed: nodeAudit.ok, details: nodeAudit.ok ? `Host Node.js runtime (${nodeAudit.currentVersion}) verified secure.` : nodeAudit.findings.join('; ') });
+  return { passed: gateResults.every(g => g.passed), gateResults };
 }
 
 /**

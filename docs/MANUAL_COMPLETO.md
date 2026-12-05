@@ -1,7 +1,7 @@
-# Manual Completo de STNG-Framework (`v2.5.0`)
+# Manual Completo de STNG-Framework (`v2.6.0`)
 ## *Structured Tactical Node Governance — Agent Governance Runtime*
 
-> **Versión del documento:** `2.5.0` | **Fecha:** 2026-12-04  
+> **Versión del documento:** `2.6.0` | **Fecha:** 2026-12-05  
 > **Runtime:** Node.js `>= 18.0.0` (0 dependencias externas de producción, ESM nativo + verificación estática TypeScript `checkJs`).  
 > **Propósito:** Capa determinista de gobernanza, *policy enforcement*, observabilidad y verificación agnóstica del proveedor para agentes de desarrollo autónomos.
 
@@ -108,9 +108,9 @@ STNG unifica las diferencias entre entornos mediante `event-schema.js`, `adapter
 
 | Proveedor | Archivo de Binding | Eventos Mapeados | Código de Bloqueo | Salida Nativa |
 | :--- | :--- | :--- | :--- | :--- |
-| **Claude Code** | `.claude/settings.json` | `SessionStart`, `PreToolUse`, `PostToolUse` | Exit `2` + `stderr` | `{ continue: false, decision: "block", hookSpecificOutput: { permissionDecision: "deny" } }` |
-| **Gemini CLI** | `.gemini/settings.json` | `SessionStart`, `BeforeTool`, `AfterTool` | Exit `2` + `stderr` | `{ decision: "deny", reason, systemMessage }` |
-| **Cursor IDE** | `.cursor/hooks.json` | `beforeShellExecution`, `afterFileEdit` | Exit `2` + `stderr` | `{ permission: "deny", userMessage, agentMessage }` |
+| **Claude Code** | `.claude/settings.json` | `SessionStart`, `PreToolUse`, `PostToolUse` | Exit `0` | `PreToolUse`: `{ hookSpecificOutput: { permissionDecision: "deny" } }` / `PostToolUse`: `{ decision: "block" }` |
+| **Gemini CLI** | `.gemini/settings.json` | `SessionStart` (`matcher: "startup"`), `BeforeTool`, `AfterTool` | Exit `0` (JSON puro) | `{ decision: "deny", reason, systemMessage }` |
+| **Cursor IDE** | `.cursor/hooks.json` | `beforeShellExecution` (`failClosed: true`), `afterFileEdit` | Exit `2` (solo pre-shell) | `{ permission: "deny", user_message, agent_message }` (`afterFileEdit`: `{}` + exit `0`) |
 | **Antigravity** | `.agents/hooks.json` | `sessionStart`, `preToolUse`, `postInvocation`, `preSkillInvocation` | Exit `1` | `{ continue: false, reason }` / `{ injectSteps: [...] }` |
 | **Generic / CI** | Invocación CLI directa | Cualquier evento | Exit `1` | `{ allowed: false, decision, hookName, ruleId, reason }` |
 
@@ -160,6 +160,7 @@ El archivo `.agents/policy.json` permite calibrar el comportamiento de STNG sin 
 {
   "schemaVersion": 1,
   "profile": "web-tailwind",
+  "packs": ["ui-style", "legal-advisory"],
   "rigidity": "standard",
   "workspaceBoundary": "warn",
   "strictStyleSlop": false,
@@ -200,6 +201,14 @@ El archivo `.agents/policy.json` permite calibrar el comportamiento de STNG sin 
 | `strict-enterprise` | Equipos y entornos regulados | Activa `rigidity: "strict"`, `workspaceBoundary: "block"`, `strictStyleSlop: true`, y eleva warnings a errores. |
 | `polyglot` | Repositorios Python, Go, Rust, PHP | Desactiva reglas JS/CSS específicas y adapta heurísticas KISS (ej. omite conteo de llaves en `.py`). |
 
+### Core Runtime vs. Opt-In Policy Packs (`packs`)
+A partir de `v2.6.0`, STNG separa el **Core Runtime** (siempre activo: shell/path guard, circuit breaker, KISS/anti-polling, commit guard, skill scanner, cascade scope, audit log, `session-auto-update` en modo `notify`) de los **Opt-In Policy Packs** declarados en `.agents/policy.json#packs` o mediante `stng init --packs=...`:
+- `ui-style`: habilita `pre-commit-style-guard` (Anti-AI-Slop y reglas de estilos UI).
+- `legal-advisory`: habilita `post-edit-legal-check` (heurísticas estáticas orientativas; no constituye asesoramiento ni certificación legal).
+- `mobile-store`: habilita `app-store-compliance-guard` (validación previa a App Store / Google Play).
+
+> Por defecto, `minimal`, `node-backend` y `polyglot` arrancan con `"packs": []`.
+
 ### Supresiones Inline Auditadas
 Para excepciones puntuales justificadas, usá directivas estándar que quedan registradas en auditoría (`suppressed[]`):
 ```js
@@ -213,7 +222,7 @@ setInterval(() => fetch('/api/heartbeat'), 30000);
 
 | Hook | Evento | Alcance y Reglas Clave |
 | :--- | :--- | :--- |
-| `session-auto-update.js` | `sessionStart` | Busca actualizaciones locales o remotas (cooldown 6h), ejecuta la Cuádruple Compuerta de Seguridad en cuarentena, hace backup y rollback atómico si falla `--test`. |
+| `session-auto-update.js` | `sessionStart` | Busca actualizaciones locales o remotas (modo por defecto `notify`, cooldown 6h). Solo aplica si `AUTO_UPDATE_MODE=auto` tras verificar checksums `SHA-256` (`.agents/integrity-manifest.json`), política estática, escaneo de skills y baseline CVE de Node, con backup y rollback atómico. |
 | `pre-tool-shell-guard.js` | `preToolUse` | Guardia de shell (lexer POSIX) + rutas reales/symlinks + frontera de workspace + anti-tampering. |
 | `edit-circuit-breaker.js` | `preToolUse` | Detiene bucles de edición si un archivo supera `circuitMaxEdits` (defecto: 5) dentro de `circuitWindowMs` (defecto: 10 min). |
 | `git-commit-guard.js` | `preToolUse`, `commit-msg`, `post-commit` | Valida Conventional Commits (11 tipos Angular, `!` / `BREAKING CHANGE:`, bloquea mensajes vagos como `wip` o `cambios`) y registra `.agents/daily-log/YYYY-MM-DD.md`. |
@@ -307,8 +316,8 @@ Controlados por `theme-loader.js` mediante `--theme=standard|naval|local`, `AGEN
 | `stng audit-fp <id> --note "..."` | — | Marca un evento como falso positivo. |
 | `stng theme` | — | Muestra el tema activo, zonas y mapeo de roles. |
 | `stng advise [--yes]` | — | Asesor táctico según etapa de ciclo de vida del repo. |
-| `stng update [--check] [--yes]` | — | Actualizador consultado con Cuádruple Compuerta de Seguridad. |
-| `stng auto-update [--check]` | — | Auto-actualizador de inicio de sesión. |
+| `stng update [--check] [--yes]` | — | Actualizador con verificación de integridad SHA-256 (`.agents/integrity-manifest.json`). |
+| `stng auto-update [--check]` | — | Auto-actualizador de inicio de sesión (`AUTO_UPDATE_MODE=notify` por defecto). |
 | `stng demo` | — | Demo reproducible en `< 1s`. |
 | `stng test` | — | Ejecuta la suite nativa `node --test`. |
 

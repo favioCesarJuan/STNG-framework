@@ -95,6 +95,21 @@ export function formatAuditTimestamp(date = new Date(), options = {}) {
   return formatMissionClock(date, options);
 }
 
+/** @param {string} jsonlPath @param {Map<string, AuditLogRecord>} byId */
+function mergeJsonlIntoMap(jsonlPath, byId) {
+  if (!fs.existsSync(jsonlPath)) return;
+  try {
+    for (const line of fs.readFileSync(jsonlPath, 'utf-8').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && parsed.id) byId.set(String(parsed.id), parsed);
+      } catch { /* skip partial/corrupted JSONL line */ }
+    }
+  } catch { /* ignore unreadable JSONL */ }
+}
+
 /**
  * Reads audit log entries from `.agents/audit_log.jsonl` (preferred) or `.agents/audit_log.json`.
  * Merges false-positive annotations if present.
@@ -103,13 +118,10 @@ export function formatAuditTimestamp(date = new Date(), options = {}) {
  */
 export function readAuditEntries(rootDir = process.cwd()) {
   const root = path.resolve(rootDir);
-  const jsonlPath = path.join(root, '.agents', 'audit_log.jsonl');
-  const jsonPath = path.join(root, '.agents', 'audit_log.json');
-  const fpPath = path.join(root, '.agents', 'audit_false_positives.json');
-
   /** @type {Map<string, AuditLogRecord>} */
   const byId = new Map();
 
+  const jsonPath = path.join(root, '.agents', 'audit_log.json');
   if (fs.existsSync(jsonPath)) {
     try {
       const legacy = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
@@ -121,30 +133,15 @@ export function readAuditEntries(rootDir = process.cwd()) {
     } catch { /* ignore malformed legacy audit_log.json */ }
   }
 
-  if (fs.existsSync(jsonlPath)) {
-    try {
-      const lines = fs.readFileSync(jsonlPath, 'utf-8').split(/\r?\n/);
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const parsed = JSON.parse(trimmed);
-          if (parsed && parsed.id) byId.set(String(parsed.id), parsed);
-        } catch { /* skip partial/corrupted JSONL line */ }
-      }
-    } catch { /* ignore unreadable JSONL */ }
-  }
+  mergeJsonlIntoMap(path.join(root, '.agents', 'audit_log.jsonl'), byId);
 
+  const fpPath = path.join(root, '.agents', 'audit_false_positives.json');
   if (fs.existsSync(fpPath)) {
     try {
       const fpMap = JSON.parse(fs.readFileSync(fpPath, 'utf-8'));
-      if (fpMap && typeof fpMap === 'object') {
-        for (const [id, meta] of Object.entries(fpMap)) {
-          const rec = byId.get(id);
-          if (rec && meta && typeof meta === 'object') {
-            rec.falsePositive = /** @type {FalsePositiveMeta} */ (meta);
-          }
-        }
+      for (const [id, meta] of Object.entries(fpMap || {})) {
+        const rec = byId.get(id);
+        if (rec && meta && typeof meta === 'object') rec.falsePositive = /** @type {FalsePositiveMeta} */ (meta);
       }
     } catch { /* ignore malformed false positives file */ }
   }

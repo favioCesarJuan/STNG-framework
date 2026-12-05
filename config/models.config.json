@@ -3,25 +3,26 @@
   "version": "2.0.0",
   "framework": "stng-governance-core",
   "theme": "standard",
-  "description": "Multi-Provider Asymmetric Model Allocation Policy with Context Budgeting",
+  "description": "Multi-Provider Model Routing Reference Catalog (STNG runtime hooks execute deterministically without LLM API calls)",
+  "catalogUpdatedAt": "2026-12-05",
   "activeProvider": "auto",
   "providers": {
     "google": {
       "name": "Google Gemini",
-      "highReasoningModel": "gemini-3-pro",
-      "fastEconomyModel": "gemini-2.5-flash",
+      "highReasoningModel": "gemini-4-carbon",
+      "fastEconomyModel": "gemini-3.8-flash",
       "contextWindow": 1000000
     },
     "anthropic": {
       "name": "Anthropic Claude",
-      "highReasoningModel": "claude-sonnet-4-6",
-      "fastEconomyModel": "claude-haiku-4-5",
+      "highReasoningModel": "claude-sonnet-5-5",
+      "fastEconomyModel": "claude-haiku-5-5",
       "contextWindow": 200000
     },
     "openai": {
       "name": "OpenAI",
-      "highReasoningModel": "gpt-5.2",
-      "fastEconomyModel": "gpt-5-mini",
+      "highReasoningModel": "gpt-6.2-sol",
+      "fastEconomyModel": "gpt-6-luna",
       "contextWindow": 200000
     },
     "deepseek": {

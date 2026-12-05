@@ -13,9 +13,11 @@ import process from 'node:process';
 
 /**
  * @typedef {'off'|'warn'|'error'} RuleSeverityOverride
+ * @typedef {'ui-style'|'legal-advisory'|'mobile-store'} PolicyPackName
  * @typedef {{
  *   schemaVersion: number,
  *   profile: string,
+ *   packs: PolicyPackName[],
  *   rigidity: 'standard' | 'strict' | 'fast-track' | string,
  *   workspaceBoundary: 'off' | 'warn' | 'block',
  *   strictStyleSlop: boolean,
@@ -60,6 +62,7 @@ export const DEFAULT_THRESHOLDS = {
 /** @type {Record<string, Partial<StngPolicyConfig>>} */
 export const BUILT_IN_PROFILES = {
   minimal: {
+    packs: [],
     rigidity: 'standard',
     workspaceBoundary: 'warn',
     strictStyleSlop: false,
@@ -77,6 +80,7 @@ export const BUILT_IN_PROFILES = {
     }
   },
   'node-backend': {
+    packs: [],
     rigidity: 'standard',
     workspaceBoundary: 'warn',
     strictStyleSlop: false,
@@ -87,6 +91,7 @@ export const BUILT_IN_PROFILES = {
     }
   },
   'web-css-modules': {
+    packs: ['ui-style', 'legal-advisory'],
     rigidity: 'standard',
     workspaceBoundary: 'warn',
     strictStyleSlop: false,
@@ -96,6 +101,7 @@ export const BUILT_IN_PROFILES = {
     }
   },
   'web-tailwind': {
+    packs: ['ui-style', 'legal-advisory'],
     rigidity: 'standard',
     workspaceBoundary: 'warn',
     strictStyleSlop: false,
@@ -106,6 +112,7 @@ export const BUILT_IN_PROFILES = {
     }
   },
   'mobile-expo': {
+    packs: ['ui-style', 'legal-advisory', 'mobile-store'],
     rigidity: 'standard',
     workspaceBoundary: 'warn',
     strictStyleSlop: false,
@@ -115,6 +122,7 @@ export const BUILT_IN_PROFILES = {
     }
   },
   'strict-enterprise': {
+    packs: ['ui-style', 'legal-advisory', 'mobile-store'],
     rigidity: 'strict',
     workspaceBoundary: 'block',
     strictStyleSlop: true,
@@ -126,6 +134,7 @@ export const BUILT_IN_PROFILES = {
     }
   },
   polyglot: {
+    packs: [],
     rigidity: 'standard',
     workspaceBoundary: 'warn',
     strictStyleSlop: false,
@@ -216,9 +225,14 @@ export function loadPolicyConfig(rootDir = process.cwd()) {
     legacyJson: raw.audit?.legacyJson !== false
   };
 
+  const packs = Array.isArray(raw.packs)
+    ? raw.packs.map((/** @type {any} */ p) => /** @type {PolicyPackName} */ (String(p)))
+    : (Array.isArray(profileBase.packs) ? [...profileBase.packs] : []);
+
   return {
     schemaVersion: Number(raw.schemaVersion || 1),
     profile: profileName,
+    packs,
     rigidity,
     workspaceBoundary: raw.workspaceBoundary || profileBase.workspaceBoundary || (rigidity === 'strict' ? 'block' : 'warn'),
     strictStyleSlop: Boolean(raw.strictStyleSlop ?? profileBase.strictStyleSlop ?? false),

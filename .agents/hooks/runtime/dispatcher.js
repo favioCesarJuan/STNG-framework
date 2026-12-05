@@ -167,10 +167,12 @@ export function dispatchEvent(event, options = {}) {
         suppressed.push(sup);
       }
 
-      const leg = checkFileLegalCompliance(abs, content, /** @type {any} */ ({ rootDir }));
-      for (const iss of leg) {
-        findings.push(iss);
-        warnings.push(`[${iss.severity}] ${iss.ruleId}: ${iss.message}`);
+      if (policy.packs.includes('legal-advisory')) {
+        const leg = checkFileLegalCompliance(abs, content, /** @type {any} */ ({ rootDir }));
+        for (const iss of leg) {
+          findings.push(iss);
+          warnings.push(`[${iss.severity}] ${iss.ruleId}: ${iss.message}`);
+        }
       }
     }
 
@@ -197,7 +199,16 @@ export function dispatchEvent(event, options = {}) {
   }
 
   // preToolUse pipeline
-  const sec = evaluateSecurity(event.rawPayload, { rootDir, rigidity: policy.rigidity });
+  const normalizedPayload = {
+    ...event.rawPayload,
+    tool: event.rawPayload.tool || event.toolName,
+    args: event.rawPayload.args || {
+      CommandLine: event.command || undefined,
+      TargetFile: event.filePaths[0] || undefined
+    }
+  };
+
+  const sec = evaluateSecurity(normalizedPayload, { rootDir, rigidity: policy.rigidity });
   if (!sec.allowed) {
     return finalize({
       decision: 'block',
@@ -211,7 +222,7 @@ export function dispatchEvent(event, options = {}) {
     if (policy.rigidity === 'fast-track') override = 'fast-track';
   }
 
-  const circuit = evaluateCircuit(event.rawPayload, { rootDir });
+  const circuit = evaluateCircuit(normalizedPayload, { rootDir });
   if (!circuit.allowed) {
     return finalize({
       decision: 'block',
@@ -221,7 +232,7 @@ export function dispatchEvent(event, options = {}) {
     });
   }
 
-  const commit = evaluateCommitShellCommand(event.rawPayload, { rigidity: policy.rigidity });
+  const commit = evaluateCommitShellCommand(normalizedPayload, { rigidity: policy.rigidity });
   if (!commit.allowed) {
     return finalize({
       decision: 'block',
@@ -232,8 +243,8 @@ export function dispatchEvent(event, options = {}) {
   }
   if (commit.warning) warnings.push(commit.warning);
 
-  if (hasMobileAppSurface(rootDir)) {
-    const store = evaluateAppStoreSubmitCommand(event.rawPayload, { rootDir });
+  if (policy.packs.includes('mobile-store') || hasMobileAppSurface(rootDir)) {
+    const store = evaluateAppStoreSubmitCommand(normalizedPayload, { rootDir });
     if (!store.allowed) {
       return finalize({
         decision: 'block',
@@ -249,7 +260,7 @@ export function dispatchEvent(event, options = {}) {
     }
   }
 
-  if (event.toolCategory === 'shell' && event.command && /\bgit\s+commit\b/.test(event.command) && hasUiSurface(rootDir)) {
+  if (policy.packs.includes('ui-style') && event.toolCategory === 'shell' && event.command && /\bgit\s+commit\b/.test(event.command) && hasUiSurface(rootDir)) {
     const staged = getStagedFiles(rootDir);
     /** @type {Array<Record<string, any>>} */
     const styleErrors = [];

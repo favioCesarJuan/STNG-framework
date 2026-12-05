@@ -1,6 +1,6 @@
 # Manual Operativo de STNG-framework
 
-> **Structured Tactical Node Governance (`stng-governance-core` v2.5.0)** — Motor determinista de gobernanza para agentes (Agent Governance Runtime) sin dependencias externas para `Node.js >= 18.0.0`.
+> **Structured Tactical Node Governance (`stng-governance-core` v2.6.0)** — Motor determinista de gobernanza para agentes (Agent Governance Runtime) sin dependencias externas para `Node.js >= 18.0.0`.
 
 ---
 
