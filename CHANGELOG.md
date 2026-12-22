@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.7.0] - 2026-12-22
+
+### Added
+- **Post-Edit CSS Cross-Browser Support Hook (`.agents/hooks/post-edit-css-support.js`, `when: "web-css"`)**: Incrementally audits modified web CSS/SCSS/Astro/Vue/Svelte files against a compact Can I Use + Baseline index (`~/.cache/css-crossbrowser-caniuse/css-index.json`) using 3-level state memory (O(1) `stat` + `SHA-256` + prefilter regex) in `.agents/.cache/css-support-state.json`. Automatically runs a one-time baseline scan if no state cache exists yet and tracks `resolved`/`added` findings across edits.
+- **Canonical Skill (`.agents/skills/css-crossbrowser-caniuse/`)**: Bundles `SKILL.md`, `references/progressive-enhancement-patterns.md`, and zero-dependency `scripts/check-css-support.mjs` (`>= 95%` global + 5 core browsers policy).
+
+---
+
 ## [2.6.0] - 2026-12-05
 
 ### Added

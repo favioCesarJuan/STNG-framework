@@ -42,6 +42,9 @@ In modern AI agent runtimes, **Model Hooks** are executable zero-dependency scri
   - Flags `NO_CONTINUOUS_POLLING` (`setInterval` HTTP loops, `ERROR`), `NO_TAILWIND_IMPORT` (`ERROR` unless `ALLOW_TAILWIND=true`), and `NO_RAW_CONSOLE_LOG_PRODUCTION` (`WARNING`). Under `SHIELD_RIGIDITY=fast-track`, `ERROR` severity downgrades to `WARNING`.
   - Runs `evaluateKissHeuristics` (`WARNING`s): `KISS_EXCESSIVE_FILE_LENGTH` (`>400` non-empty lines), `KISS_DEEP_NESTING` (`>4`), `KISS_EXCESSIVE_PARAMS` (`>5`), `KISS_LONG_FUNCTION` (`>80` lines), and `KISS_SWALLOWED_ERROR` (undocumented empty `catch {}`).
 
+### `post-edit-css-support.js` (`postInvocation`, `when: "web-css"`)
+Incrementally audits modified web CSS/SCSS/Astro/Vue/Svelte files against Can I Use + WebStatus Baseline (`>= 95%` global + Chrome, Edge, Safari, iOS Safari, Firefox) with O(1) `stat` + `SHA-256` memory in `.agents/.cache/css-support-state.json`. Runs an automatic baseline scan on first run, flags `@supports not` antipatterns, and reports resolved/added findings.
+
 ### `post-edit-legal-check.js` (`postInvocation`)
 - **When**: Fires after an agent generates or edits code, markup, or stylesheets, and during `pre-commit` / `stng legal`.
 - **Behavior**:

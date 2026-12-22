@@ -51,6 +51,7 @@ pnpm run typecheck   # Verificación estricta tsc --noEmit vía JSDoc + types/in
 | Pre-Commit Style Guard | `.agents/hooks/pre-commit-style-guard.js` | Verifica estilos y 20 señales Anti-AI-Slop (`when: "ui"`), respetando `.agents/policy.json` y supresiones inline. |
 | Post-Edit Policy & KISS Check | `.agents/hooks/post-edit-policy-check.js` | Excluye comentarios/strings/RegExps, exime `console.log` en CLIs, marca polling HTTP acotado en `setInterval`, Tailwind prohibido, secretos en env y heurísticas KISS. |
 | Post-Edit Legal Check | `.agents/hooks/post-edit-legal-check.js` | Verifica fuentes GDPR autoalojadas, age gate COPPA, unsubscribe CAN-SPAM, DMCA en uploads y PII/salud sin enmascarar. |
+| Post-Edit CSS Support | `.agents/hooks/post-edit-css-support.js` | Audita CSS web de forma incremental contra Can I Use + Baseline (`>= 95%` + 5 navegadores principales) con caché `stat`/`SHA-256` (`when: "web-css"`). |
 | Audit Log Writer | `.agents/hooks/audit-log-writer.js` | Registra trazas atómicas O(1) en `.agents/audit_log.jsonl`, JSON legacy y Markdown con latencia, regla, adaptador y falsos positivos. |
 | Zero-Context Cold Review | `.agents/skills/adversarial-meta-review/SKILL.md` | Rúbrica sin estado de 3 compuertas (`references/cold-review-rubric.md`) y plantilla SDD `templates/spec.md` para cambios Vital Logic. |
 | Protocolo KISS | `.agents/rules/kiss-simplicity-protocol.md` | Reglas operativas de simplicidad alineadas con `.agents/skills/code-health-and-minimalism/SKILL.md`. |

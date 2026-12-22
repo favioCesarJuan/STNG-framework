@@ -1,6 +1,6 @@
 {
   "name": "stng-framework",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "Structured Tactical Node Governance (STNG) — Deterministic Agent Governance Runtime: multi-provider hook adapters, shell & path guards, edit circuit breakers, adaptive policies, skill security scanning, observability, and monorepo cascade scoping.",
   "main": "index.js",
   "types": "./types/index.d.ts",
