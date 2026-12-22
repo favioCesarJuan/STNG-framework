@@ -2,7 +2,7 @@
  * ==============================================================================
  * STNG GOVERNANCE RUNTIME — PROVIDER ADAPTERS
  * ==============================================================================
- * Bidirectional adapters normalizing stdin/stdout/exit-code contracts across:
+ * Bidirectional adapters aligned with official hook specs for:
  *   - claude (Claude Code)
  *   - gemini (Gemini CLI)
  *   - cursor (Cursor Hooks)
@@ -24,6 +24,7 @@ import {
  * @typedef {import('./event-schema.js').GovernanceEventType} GovernanceEventType
  * @typedef {import('./event-schema.js').GovernanceEvent} GovernanceEvent
  * @typedef {import('./event-schema.js').GovernanceDecision} GovernanceDecision
+ * @typedef {{ exitCode: number, stdoutJson: Record<string, any>, stderrText: string | null }} FormattedResponse
  */
 
 /**
@@ -49,9 +50,7 @@ export function detectAdapter(raw = {}, explicitAdapter = 'auto') {
   if (/^(PreToolUse|PostToolUse|SessionStart)$/i.test(hookEvent) && ('tool_name' in raw || 'session_id' in raw || 'transcript_path' in raw)) {
     return 'claude';
   }
-  if ('tool_name' in raw && 'tool_input' in raw) {
-    return 'claude';
-  }
+  if ('tool_name' in raw && 'tool_input' in raw) return 'claude';
   if ('hookEventName' in raw || Array.isArray(raw.workspacePaths) || ('tool' in raw && 'args' in raw)) {
     return 'antigravity';
   }
@@ -119,11 +118,105 @@ export function parseProviderPayload(raw = {}, options = {}) {
   };
 }
 
+/** @param {GovernanceDecision} decision @param {GovernanceEvent} event @param {string} reason @param {string} warningText @returns {FormattedResponse} */
+function formatClaudeResponse(decision, event, reason, warningText) {
+  const isBlock = decision.decision === 'block';
+  const isWarn = decision.decision === 'warn' || Boolean(warningText);
+
+  if (event.eventType === 'postToolUse') {
+    if (isBlock) {
+      return { exitCode: 0, stdoutJson: { decision: 'block', reason }, stderrText: null };
+    }
+    return {
+      exitCode: 0,
+      stdoutJson: isWarn ? { continue: true, systemMessage: warningText } : { continue: true },
+      stderrText: null
+    };
+  }
+
+  if (isBlock) {
+    return {
+      exitCode: 0,
+      stdoutJson: {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: reason
+        }
+      },
+      stderrText: null
+    };
+  }
+
+  return {
+    exitCode: 0,
+    stdoutJson: isWarn ? { continue: true, systemMessage: warningText } : { continue: true },
+    stderrText: null
+  };
+}
+
+/** @param {GovernanceDecision} decision @param {GovernanceEvent} event @param {string} reason @param {string} warningText @returns {FormattedResponse} */
+function formatGeminiResponse(decision, event, reason, warningText) {
+  const isBlock = decision.decision === 'block';
+  const isWarn = decision.decision === 'warn' || Boolean(warningText);
+
+  if (event.eventType === 'postToolUse') {
+    const msg = isBlock ? reason : warningText;
+    return {
+      exitCode: 0,
+      stdoutJson: msg ? { decision: 'allow', systemMessage: msg } : { decision: 'allow' },
+      stderrText: null
+    };
+  }
+
+  if (isBlock) {
+    return {
+      exitCode: 0,
+      stdoutJson: { decision: 'deny', reason, systemMessage: reason },
+      stderrText: null
+    };
+  }
+
+  return {
+    exitCode: 0,
+    stdoutJson: isWarn ? { decision: 'allow', systemMessage: warningText } : { decision: 'allow' },
+    stderrText: null
+  };
+}
+
+/** @param {GovernanceDecision} decision @param {GovernanceEvent} event @param {string} reason @param {string} warningText @returns {FormattedResponse} */
+function formatCursorResponse(decision, event, reason, warningText) {
+  const isBlock = decision.decision === 'block';
+  const isWarn = decision.decision === 'warn' || Boolean(warningText);
+
+  if (event.eventType === 'postToolUse') {
+    return {
+      exitCode: 0,
+      stdoutJson: {},
+      stderrText: isBlock ? reason : (isWarn ? warningText : null)
+    };
+  }
+
+  if (isBlock) {
+    return {
+      exitCode: 2,
+      stdoutJson: { permission: 'deny', user_message: reason, agent_message: reason },
+      stderrText: reason
+    };
+  }
+
+  return {
+    exitCode: 0,
+    stdoutJson: isWarn ? { permission: 'allow', agent_message: warningText } : { permission: 'allow' },
+    stderrText: null
+  };
+}
+
 /**
  * Formats a GovernanceDecision into the provider-native JSON response and exit code.
  * @param {GovernanceDecision} decision
  * @param {GovernanceEvent} event
- * @returns {{ exitCode: number, stdoutJson: Record<string, any>, stderrText: string | null }}
+ * @returns {FormattedResponse}
  */
 export function formatProviderResponse(decision, event) {
   const warnings = Array.isArray(decision.warnings) ? decision.warnings.filter(Boolean) : [];
@@ -148,102 +241,28 @@ export function formatProviderResponse(decision, event) {
     };
   }
 
-  if (event.adapter === 'claude') {
-    if (isBlock) {
-      const hookEventName = event.eventType === 'postToolUse' ? 'PostToolUse' : 'PreToolUse';
-      return {
-        exitCode: 2,
-        stdoutJson: {
-          continue: false,
-          decision: 'block',
-          reason,
-          hookSpecificOutput: {
-            hookEventName,
-            permissionDecision: 'deny',
-            permissionDecisionReason: reason
-          }
-        },
-        stderrText: reason
-      };
-    }
-    return {
-      exitCode: 0,
-      stdoutJson: isWarn ? { continue: true, systemMessage: warningText } : { continue: true },
-      stderrText: null
-    };
-  }
-
-  if (event.adapter === 'gemini') {
-    if (isBlock) {
-      return {
-        exitCode: 2,
-        stdoutJson: { decision: 'deny', reason, systemMessage: reason },
-        stderrText: reason
-      };
-    }
-    return {
-      exitCode: 0,
-      stdoutJson: isWarn ? { decision: 'allow', systemMessage: warningText } : { decision: 'allow' },
-      stderrText: null
-    };
-  }
-
-  if (event.adapter === 'cursor') {
-    if (isBlock) {
-      return {
-        exitCode: 2,
-        stdoutJson: { permission: 'deny', userMessage: reason, agentMessage: reason },
-        stderrText: reason
-      };
-    }
-    return {
-      exitCode: 0,
-      stdoutJson: isWarn ? { permission: 'allow', agentMessage: warningText } : { permission: 'allow' },
-      stderrText: null
-    };
-  }
+  if (event.adapter === 'claude') return formatClaudeResponse(decision, event, reason, warningText);
+  if (event.adapter === 'gemini') return formatGeminiResponse(decision, event, reason, warningText);
+  if (event.adapter === 'cursor') return formatCursorResponse(decision, event, reason, warningText);
 
   if (event.adapter === 'antigravity') {
-    if (isBlock) {
-      return {
-        exitCode: 1,
-        stdoutJson: { continue: false, reason },
-        stderrText: reason
-      };
-    }
-    return {
-      exitCode: 0,
-      stdoutJson: isWarn ? { continue: true, warning: warningText } : { continue: true },
-      stderrText: null
-    };
+    if (isBlock) return { exitCode: 1, stdoutJson: { continue: false, reason }, stderrText: reason };
+    return { exitCode: 0, stdoutJson: isWarn ? { continue: true, warning: warningText } : { continue: true }, stderrText: null };
   }
 
   // generic
-  if (isBlock) {
-    return {
-      exitCode: 1,
-      stdoutJson: {
-        allowed: false,
-        decision: 'block',
-        hookName: decision.hookName,
-        ruleId: decision.ruleId || null,
-        reason,
-        warnings,
-        findings: decision.findings || []
-      },
-      stderrText: reason
-    };
-  }
   return {
-    exitCode: 0,
+    exitCode: isBlock ? 1 : 0,
     stdoutJson: {
-      allowed: true,
-      decision: isWarn ? 'warn' : 'allow',
+      allowed: !isBlock,
+      decision: isBlock ? 'block' : (isWarn ? 'warn' : 'allow'),
       hookName: decision.hookName,
+      ruleId: decision.ruleId || null,
+      reason: isBlock ? reason : undefined,
       warnings,
       findings: decision.findings || []
     },
-    stderrText: null
+    stderrText: isBlock ? reason : null
   };
 }
 

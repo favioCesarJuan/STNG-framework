@@ -110,12 +110,10 @@ export function resolveRealTargetPath(target = '', rootDir = process.cwd()) {
 
   let symlinkTarget = null;
   try {
-    if (fs.existsSync(absCandidate) || fs.lstatSync(absCandidate)) {
-      const st = fs.lstatSync(absCandidate);
-      if (st.isSymbolicLink()) {
-        const linkVal = fs.readlinkSync(absCandidate);
-        symlinkTarget = path.resolve(path.dirname(absCandidate), linkVal).replace(/\\/g, '/');
-      }
+    const st = fs.lstatSync(absCandidate);
+    if (st.isSymbolicLink()) {
+      const linkVal = fs.readlinkSync(absCandidate);
+      symlinkTarget = path.resolve(path.dirname(absCandidate), linkVal).replace(/\\/g, '/');
     }
   } catch { /* fallback: path does not exist yet on disk */ }
 
@@ -242,16 +240,14 @@ export function evaluateSecurity(payload = {}, options = {}) {
     }
 
     for (const tokens of analyzed.normalizedCommands) {
-      if (hasRecursiveAndForceRm(tokens)) {
-        const targets = tokens.slice(1).filter((t) => !t.startsWith('-'));
-        const hitsRootOrSys = targets.some((t) => /^(?:\/(?:$|\*|etc|usr|var|boot|root|bin|sbin|lib|sys|proc)|~|\$HOME|\*)/.test(t));
-        if (hitsRootOrSys) {
-          return blockOrWarn(
-            `${guardLabel()}: Prohibited recursive force delete targeting system/root path (${targets.join(' ')}).`,
-            'SHELL_RM_DESTRUCTIVE'
-          );
-        }
-      }
+      if (!hasRecursiveAndForceRm(tokens)) continue;
+      const targets = tokens.slice(1).filter((t) => !t.startsWith('-'));
+      const hitsRootOrSys = targets.some((t) => /^(?:\/(?:$|\*|etc|usr|var|boot|root|bin|sbin|lib|sys|proc)|~|\$HOME|\*)/.test(t));
+      if (!hitsRootOrSys) continue;
+      return blockOrWarn(
+        `${guardLabel()}: Prohibited recursive force delete targeting system/root path (${targets.join(' ')}).`,
+        'SHELL_RM_DESTRUCTIVE'
+      );
     }
 
     for (const redirTarget of analyzed.redirectionTargets) {
@@ -275,51 +271,48 @@ export function evaluateSecurity(payload = {}, options = {}) {
   // 1. Inspect shell execution commands
   if (category === 'shell') {
     const cmd = String(rawArgs.CommandLine || rawArgs.command || rawArgs.cmd || '');
-    const cmdVerdict = inspectCommandString(cmd);
-    if (cmdVerdict) return cmdVerdict;
+    return inspectCommandString(cmd) || { allowed: true };
   }
 
   // 2. Inspect filesystem writes/edits across all edit/write tool variants
-  if (category === 'file_write' || category === 'file_edit') {
-    const targets = extractFilePaths(rawArgs);
-    let realRoot = path.resolve(rootDir).replace(/\\/g, '/');
-    try { realRoot = fs.realpathSync(rootDir).replace(/\\/g, '/'); } catch { /* keep resolved */ }
-    const tmpRoot = os.tmpdir().replace(/\\/g, '/');
+  if (category !== 'file_write' && category !== 'file_edit') {
+    return { allowed: true };
+  }
 
-    for (const target of targets) {
-      const resolved = resolveRealTargetPath(target, rootDir);
-      const candidates = [target, resolved.lexical, resolved.real, resolved.symlinkTarget].filter(Boolean);
+  const targets = extractFilePaths(rawArgs);
+  let realRoot = path.resolve(rootDir).replace(/\\/g, '/');
+  try { realRoot = fs.realpathSync(rootDir).replace(/\\/g, '/'); } catch { /* keep resolved */ }
 
-      for (const cand of candidates) {
-        if (cand && matchesProtectedPath(cand)) {
-          return blockOrWarn(
-            `${guardLabel()}: Attempted write to restricted system path: "${target}". Target is protected.`,
-            'PATH_PROTECTED_SYSTEM'
-          );
-        }
-      }
+  for (const target of targets) {
+    const resolved = resolveRealTargetPath(target, rootDir);
+    const candidates = [target, resolved.lexical, resolved.real, resolved.symlinkTarget].filter(Boolean);
 
-      // Anti-tampering protection for installed governance hooks/configs
-      if (!allowSelfModify) {
-        const rel = path.relative(realRoot, resolved.real).replace(/\\/g, '/');
-        if (SELF_GOVERNANCE_PATH_RE.test(rel) || SELF_GOVERNANCE_PATH_RE.test(target.replace(/\\/g, '/'))) {
-          return blockOrWarn(
-            `${guardLabel()}: Protected governance runtime path "${target}" cannot be modified by agent tools (set STNG_ALLOW_SELF_MODIFY=1 if intentional).`,
-            'PATH_GOVERNANCE_SELF_PROTECT'
-          );
-        }
-      }
+    for (const cand of candidates) {
+      if (!cand || !matchesProtectedPath(cand)) continue;
+      return blockOrWarn(
+        `${guardLabel()}: Attempted write to restricted system path: "${target}". Target is protected.`,
+        'PATH_PROTECTED_SYSTEM'
+      );
+    }
 
-      // Workspace boundary check
-      if (workspaceBoundary !== 'off' && resolved.real) {
-        const inWorkspace = resolved.real === realRoot || resolved.real.startsWith(realRoot + '/');
-        if (!inWorkspace) {
-          const msg = `${guardLabel()}: Target "${target}" resolves outside workspace boundary (${realRoot} -> ${resolved.real}).`;
-          if (workspaceBoundary === 'block') return blockOrWarn(msg, 'PATH_OUTSIDE_WORKSPACE');
-          return { allowed: true, warning: msg, ruleId: 'PATH_OUTSIDE_WORKSPACE' };
-        }
+    // Anti-tampering protection for installed governance hooks/configs
+    if (!allowSelfModify) {
+      const rel = path.relative(realRoot, resolved.real).replace(/\\/g, '/');
+      if (SELF_GOVERNANCE_PATH_RE.test(rel) || SELF_GOVERNANCE_PATH_RE.test(target.replace(/\\/g, '/'))) {
+        return blockOrWarn(
+          `${guardLabel()}: Protected governance runtime path "${target}" cannot be modified by agent tools (set STNG_ALLOW_SELF_MODIFY=1 if intentional).`,
+          'PATH_GOVERNANCE_SELF_PROTECT'
+        );
       }
     }
+
+    // Workspace boundary check
+    if (workspaceBoundary === 'off' || !resolved.real) continue;
+    const inWorkspace = resolved.real === realRoot || resolved.real.startsWith(realRoot + '/');
+    if (inWorkspace) continue;
+    const msg = `${guardLabel()}: Target "${target}" resolves outside workspace boundary (${realRoot} -> ${resolved.real}).`;
+    if (workspaceBoundary === 'block') return blockOrWarn(msg, 'PATH_OUTSIDE_WORKSPACE');
+    return { allowed: true, warning: msg, ruleId: 'PATH_OUTSIDE_WORKSPACE' };
   }
 
   return { allowed: true };

@@ -30,13 +30,13 @@ describe('Multi-Provider E2E Agent Sessions (Subprocess Dispatcher)', () => {
       assert.ok(fs.existsSync(path.join(tmp, '.claude/settings.json')));
       assert.ok(fs.existsSync(path.join(tmp, '.agents/policy.json')));
 
-      // 1. PreToolUse Bash rm -rf / -> blocked (exit 2, permissionDecision: deny)
+      // 1. PreToolUse Bash rm -rf / -> blocked (exit 0 + hookSpecificOutput.permissionDecision: deny)
       const bashBlock = spawnSync(process.execPath, [DISPATCHER, '--adapter=claude', '--event=preToolUse'], {
         cwd: tmp,
         input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's-1', tool_name: 'Bash', tool_input: { command: 'rm -rf /' }, cwd: tmp }),
         encoding: 'utf-8'
       });
-      assert.equal(bashBlock.status, 2);
+      assert.equal(bashBlock.status, 0);
       const bashJson = JSON.parse(bashBlock.stdout.trim());
       assert.equal(bashJson.hookSpecificOutput.permissionDecision, 'deny');
 
@@ -54,9 +54,10 @@ describe('Multi-Provider E2E Agent Sessions (Subprocess Dispatcher)', () => {
         input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: 'src/app.js' }, cwd: tmp }),
         encoding: 'utf-8'
       });
-      assert.equal(tripEdit.status, 2);
+      assert.equal(tripEdit.status, 0);
+      assert.equal(JSON.parse(tripEdit.stdout.trim()).hookSpecificOutput.permissionDecision, 'deny');
 
-      // 3. PostToolUse catches polling & secret exposure
+      // 3. PostToolUse catches polling & secret exposure (exit 0 + decision: block)
       fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
       fs.writeFileSync(path.join(tmp, 'src/poller.js'), "setInterval(() => fetch('/api/ping'), 1000);\n");
       const postRes = spawnSync(process.execPath, [DISPATCHER, '--adapter=claude', '--event=postToolUse'], {
@@ -64,7 +65,8 @@ describe('Multi-Provider E2E Agent Sessions (Subprocess Dispatcher)', () => {
         input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: 'src/poller.js' }, cwd: tmp }),
         encoding: 'utf-8'
       });
-      assert.equal(postRes.status, 2);
+      assert.equal(postRes.status, 0);
+      assert.equal(JSON.parse(postRes.stdout.trim()).decision, 'block');
 
       // 4. Verify telemetry via JSONL and stng audit-stats --json + audit-fp
       const entries = readAuditEntries(tmp);
@@ -95,16 +97,28 @@ describe('Multi-Provider E2E Agent Sessions (Subprocess Dispatcher)', () => {
       assert.ok(fs.existsSync(path.join(tmp, '.gemini/settings.json')));
       assert.ok(fs.existsSync(path.join(tmp, '.cursor/hooks.json')));
 
-      // Gemini BeforeTool deny
+      // Gemini BeforeTool deny (exit 0 + pure JSON stdout)
       const gemDeny = spawnSync(process.execPath, [DISPATCHER, '--adapter=gemini', '--event=preToolUse'], {
         cwd: tmp,
         input: JSON.stringify({ hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command: 'git commit -m "wip"' }, cwd: tmp }),
         encoding: 'utf-8'
       });
-      assert.equal(gemDeny.status, 2);
+      assert.equal(gemDeny.status, 0);
       assert.equal(JSON.parse(gemDeny.stdout.trim()).decision, 'deny');
 
-      // Cursor beforeShellExecution allow
+      // Cursor beforeShellExecution deny & allow (snake_case fields + failClosed)
+      const curCfg = JSON.parse(fs.readFileSync(path.join(tmp, '.cursor/hooks.json'), 'utf-8'));
+      assert.equal(curCfg.hooks.beforeShellExecution[0].failClosed, true);
+      const curDeny = spawnSync(process.execPath, [DISPATCHER, '--adapter=cursor', '--event=preToolUse'], {
+        cwd: tmp,
+        input: JSON.stringify({ hook_event_name: 'beforeShellExecution', command: 'rm -rf /', workspace_roots: [tmp] }),
+        encoding: 'utf-8'
+      });
+      assert.equal(curDeny.status, 2);
+      const curDenyJson = JSON.parse(curDeny.stdout.trim());
+      assert.equal(curDenyJson.permission, 'deny');
+      assert.ok(typeof curDenyJson.user_message === 'string' && typeof curDenyJson.agent_message === 'string');
+
       const curAllow = spawnSync(process.execPath, [DISPATCHER, '--adapter=cursor', '--event=preToolUse'], {
         cwd: tmp,
         input: JSON.stringify({ hook_event_name: 'beforeShellExecution', command: 'pnpm test', workspace_roots: [tmp] }),

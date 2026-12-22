@@ -72,8 +72,13 @@ if [ -x "$FRAMEWORK_ROOT/node_modules/.bin/tsc" ] && [ -f "$FRAMEWORK_ROOT/tscon
   "$FRAMEWORK_ROOT/node_modules/.bin/tsc" --noEmit -p "$FRAMEWORK_ROOT/tsconfig.json"
 fi
 
+if [ -f "$FRAMEWORK_ROOT/scripts/self-audit.js" ]; then
+  echo "[SELF-AUDIT]: Enforcing 0 warnings/errors across STNG runtime..."
+  node "$FRAMEWORK_ROOT/scripts/self-audit.js"
+fi
+
 if [ -f "$FRAMEWORK_ROOT/scripts/verify-docs.js" ]; then
-  echo "[DOCS VERIFY]: Verifying documentation, CLI, and API parity..."
+  echo "[DOCS VERIFY]: Verifying documentation, integrity manifest, CLI, and API parity..."
   node "$FRAMEWORK_ROOT/scripts/verify-docs.js"
 fi
 

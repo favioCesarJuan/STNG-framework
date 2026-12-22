@@ -73,6 +73,7 @@ export function installGeminiAdapterConfig(rootDir) {
   const hooks = cfg.hooks && typeof cfg.hooks === 'object' ? { ...cfg.hooks } : {};
 
   hooks.SessionStart = upsertStngHookEntry(hooks.SessionStart, 'stng-hook:gemini:sessionStart', {
+    matcher: 'startup',
     hooks: [{ name: 'stng-session-start', type: 'command', command: 'node .agents/hooks/runtime/dispatcher.js --adapter=gemini --event=sessionStart # stng-hook:gemini:sessionStart' }]
   });
   hooks.BeforeTool = upsertStngHookEntry(hooks.BeforeTool, 'stng-hook:gemini:preToolUse', {
@@ -99,7 +100,9 @@ export function installCursorAdapterConfig(rootDir) {
   const hooks = cfg.hooks && typeof cfg.hooks === 'object' ? { ...cfg.hooks } : {};
 
   hooks.beforeShellExecution = upsertStngHookEntry(hooks.beforeShellExecution, 'stng-hook:cursor:preToolUse', {
-    command: 'node .agents/hooks/runtime/dispatcher.js --adapter=cursor --event=preToolUse # stng-hook:cursor:preToolUse'
+    command: 'node .agents/hooks/runtime/dispatcher.js --adapter=cursor --event=preToolUse # stng-hook:cursor:preToolUse',
+    failClosed: true,
+    timeout: 10
   });
   hooks.afterFileEdit = upsertStngHookEntry(hooks.afterFileEdit, 'stng-hook:cursor:postToolUse', {
     command: 'node .agents/hooks/runtime/dispatcher.js --adapter=cursor --event=postToolUse # stng-hook:cursor:postToolUse'

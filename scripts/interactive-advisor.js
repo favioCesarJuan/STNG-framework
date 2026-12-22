@@ -67,14 +67,14 @@ export function detectProjectLifecycle(targetDir = process.cwd()) {
   if (hasGit) {
     try {
       commitCount = parseInt(execSync('git rev-list --count HEAD 2>/dev/null', { cwd: resolved, encoding: 'utf-8' }).trim(), 10) || 0;
-    } catch {}
+    } catch { /* fallback: repo has no commits yet */ }
   }
 
   // Count files in root
   let rootFiles = [];
   try {
     rootFiles = fs.readdirSync(resolved).filter(f => !f.startsWith('.git') && f !== 'node_modules');
-  } catch {}
+  } catch { /* fallback: unreadable root directory */ }
 
   let inferredStage = PROJECT_LIFECYCLE.IN_CONSTRUCTION;
   if (rootFiles.length <= 3 && commitCount <= 2) {

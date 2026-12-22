@@ -87,6 +87,42 @@ function recordTelemetry(event, decision, policy) {
 }
 
 /**
+ * Evaluates staged UI/style files against Anti-AI-Slop rules during git commits.
+ * @param {GovernanceEvent} event
+ * @param {string} rootDir
+ * @param {ReturnType<typeof loadPolicyConfig>} policy
+ * @param {string[]} warnings
+ * @returns {GovernanceDecision | null}
+ */
+function evaluatePreCommitUiStyle(event, rootDir, policy, warnings) {
+  if (!policy.packs.includes('ui-style') || event.toolCategory !== 'shell') return null;
+  if (!event.command || !/\bgit\s+commit\b/.test(event.command) || !hasUiSurface(rootDir)) return null;
+
+  const staged = getStagedFiles(rootDir);
+  /** @type {Array<Record<string, any>>} */
+  const styleErrors = [];
+  for (const sf of staged) {
+    let content = '';
+    try { content = fs.readFileSync(sf, 'utf-8'); } catch { continue; }
+    const res = checkStyleFile(sf, content, { rootDir });
+    for (const f of res.findings) {
+      if (f.severity === 'WARNING') warnings.push(`[WARN:${f.ruleId}] ${f.message}`);
+      else styleErrors.push({ ...f, file: sf });
+    }
+  }
+
+  if (styleErrors.length === 0) return null;
+  return {
+    decision: 'block',
+    hookName: 'pre-commit-style-guard',
+    ruleId: styleErrors[0].ruleId,
+    reason: `[STYLE GUARD]: Blocked commit due to ${styleErrors.length} style / Anti-AI-Slop violation(s): ${styleErrors[0].message}`,
+    warnings,
+    findings: styleErrors
+  };
+}
+
+/**
  * Dispatches a canonical GovernanceEvent through the deterministic hook pipeline.
  * @param {GovernanceEvent} event
  * @param {{ skipAudit?: boolean }} [options]
@@ -167,6 +203,7 @@ export function dispatchEvent(event, options = {}) {
         suppressed.push(sup);
       }
 
+      if (!policy.packs.includes('legal-advisory')) continue;
       const leg = checkFileLegalCompliance(abs, content, /** @type {any} */ ({ rootDir }));
       for (const iss of leg) {
         findings.push(iss);
@@ -197,7 +234,16 @@ export function dispatchEvent(event, options = {}) {
   }
 
   // preToolUse pipeline
-  const sec = evaluateSecurity(event.rawPayload, { rootDir, rigidity: policy.rigidity });
+  const normalizedPayload = {
+    ...event.rawPayload,
+    tool: event.rawPayload.tool || event.toolName,
+    args: event.rawPayload.args || {
+      CommandLine: event.command || undefined,
+      TargetFile: event.filePaths[0] || undefined
+    }
+  };
+
+  const sec = evaluateSecurity(normalizedPayload, { rootDir, rigidity: policy.rigidity });
   if (!sec.allowed) {
     return finalize({
       decision: 'block',
@@ -211,7 +257,7 @@ export function dispatchEvent(event, options = {}) {
     if (policy.rigidity === 'fast-track') override = 'fast-track';
   }
 
-  const circuit = evaluateCircuit(event.rawPayload, { rootDir });
+  const circuit = evaluateCircuit(normalizedPayload, { rootDir });
   if (!circuit.allowed) {
     return finalize({
       decision: 'block',
@@ -221,7 +267,7 @@ export function dispatchEvent(event, options = {}) {
     });
   }
 
-  const commit = evaluateCommitShellCommand(event.rawPayload, { rigidity: policy.rigidity });
+  const commit = evaluateCommitShellCommand(normalizedPayload, { rigidity: policy.rigidity });
   if (!commit.allowed) {
     return finalize({
       decision: 'block',
@@ -232,8 +278,8 @@ export function dispatchEvent(event, options = {}) {
   }
   if (commit.warning) warnings.push(commit.warning);
 
-  if (hasMobileAppSurface(rootDir)) {
-    const store = evaluateAppStoreSubmitCommand(event.rawPayload, { rootDir });
+  if (policy.packs.includes('mobile-store') || hasMobileAppSurface(rootDir)) {
+    const store = evaluateAppStoreSubmitCommand(normalizedPayload, { rootDir });
     if (!store.allowed) {
       return finalize({
         decision: 'block',
@@ -249,30 +295,8 @@ export function dispatchEvent(event, options = {}) {
     }
   }
 
-  if (event.toolCategory === 'shell' && event.command && /\bgit\s+commit\b/.test(event.command) && hasUiSurface(rootDir)) {
-    const staged = getStagedFiles(rootDir);
-    /** @type {Array<Record<string, any>>} */
-    const styleErrors = [];
-    for (const sf of staged) {
-      let content = '';
-      try { content = fs.readFileSync(sf, 'utf-8'); } catch { continue; }
-      const res = checkStyleFile(sf, content, { rootDir });
-      for (const f of res.findings) {
-        if (f.severity === 'WARNING') warnings.push(`[WARN:${f.ruleId}] ${f.message}`);
-        else styleErrors.push({ ...f, file: sf });
-      }
-    }
-    if (styleErrors.length > 0) {
-      return finalize({
-        decision: 'block',
-        hookName: 'pre-commit-style-guard',
-        ruleId: styleErrors[0].ruleId,
-        reason: `[STYLE GUARD]: Blocked commit due to ${styleErrors.length} style / Anti-AI-Slop violation(s): ${styleErrors[0].message}`,
-        warnings,
-        findings: styleErrors
-      });
-    }
-  }
+  const styleBlock = evaluatePreCommitUiStyle(event, rootDir, policy, warnings);
+  if (styleBlock) return finalize(styleBlock);
 
   return finalize({
     decision: warnings.length > 0 ? 'warn' : 'allow',

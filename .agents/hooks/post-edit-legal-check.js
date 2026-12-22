@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * ==============================================================================
- * POST-EDIT LEGAL & COMPLIANCE CHECK (postInvocation Hook)
+ * POST-EDIT STATIC PRIVACY & LEGAL ADVISORY CHECK (Opt-In Pack: legal-advisory)
  * ==============================================================================
- * Static deterministic checks: GDPR fonts, COPPA age gate, CAN-SPAM unsubscribe,
- * DMCA §512 upload notice, and HIPAA/GDPR/LGPD sensitive PII/health guard.
+ * Static heuristic checks (not legal certification): GDPR self-hosted fonts,
+ * COPPA age gate, CAN-SPAM unsubscribe, DMCA §512 notice, and PII/health guard.
  * ==============================================================================
  */
 
